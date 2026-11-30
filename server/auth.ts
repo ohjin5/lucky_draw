@@ -12,6 +12,15 @@ function getSessionSecret(): Buffer {
   if (configured.length >= 16) {
     return crypto.createHash('sha256').update(configured).digest();
   }
+  const envCredential =
+    (process.env.ADMIN_PASSWORD_HASH || '').trim() ||
+    (process.env.ADMIN_PASSCODE || '').trim();
+  if (envCredential.length > 0 && (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production')) {
+    return crypto
+      .createHash('sha256')
+      .update(`lucky-draw-session-v1:${envCredential}`)
+      .digest();
+  }
   return ephemSessionSecret;
 }
 
@@ -207,7 +216,9 @@ function isHttpsRequest(req: Request): boolean {
   return (
     req.secure ||
     fwdProto === 'https' ||
+    process.env.VERCEL === '1' ||
     host.includes('.run.app') ||
+    host.includes('.vercel.app') ||
     origin.startsWith('https://') ||
     req.headers['sec-fetch-dest'] === 'iframe'
   );
