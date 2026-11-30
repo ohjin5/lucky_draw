@@ -8,6 +8,8 @@ interface AdminAuthModalProps {
   authState: AuthSessionState;
   onClose: () => void;
   onSuccess: (sessionToken?: string) => Promise<void>;
+  onRefreshAuth?: () => Promise<AuthSessionState | void>;
+  onSwitchToLogin?: () => void;
 }
 
 export function AdminAuthModal({
@@ -15,19 +17,25 @@ export function AdminAuthModal({
   authState,
   onClose,
   onSuccess,
+  onRefreshAuth,
+  onSwitchToLogin,
 }: AdminAuthModalProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (!open) {
       setPassword('');
       setConfirmPassword('');
       setError('');
+      setNotice('');
+      return;
     }
-  }, [open]);
+    void onRefreshAuth?.();
+  }, [open, onRefreshAuth]);
 
   useEffect(() => {
     if (!open) return;
@@ -40,11 +48,15 @@ export function AdminAuthModal({
 
   if (!open) return null;
 
-  const isFirstRun = authState.needsFirstRunSetup;
+  const isFirstRun =
+    authState.needsFirstRunSetup &&
+    !authState.envRequired &&
+    authState.authSource === 'unconfigured';
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setNotice('');
 
     if (!password) {
       setError('비밀번호를 입력해 주세요.');
@@ -75,6 +87,7 @@ export function AdminAuthModal({
       const parsed = await readSafeJsonResponse<{
         success?: boolean;
         authenticated?: boolean;
+        needsFirstRunSetup?: boolean;
         code?: string;
         message?: string;
         sessionToken?: string;
@@ -82,6 +95,23 @@ export function AdminAuthModal({
 
       if (!parsed.isJson || !parsed.data) {
         setError('관리자 인증 서버에 연결할 수 없습니다.');
+        return;
+      }
+
+      if (
+        isFirstRun &&
+        (parsed.data.code === 'ALREADY_CONFIGURED' ||
+          parsed.data.code === 'SERVER_ENV_REQUIRED' ||
+          parsed.data.needsFirstRunSetup === false ||
+          res.status === 409)
+      ) {
+        setConfirmPassword('');
+        onSwitchToLogin?.();
+        void onRefreshAuth?.();
+        setNotice(
+          parsed.data.message ||
+            '이미 관리자 비밀번호가 설정되어 있어 일반 로그인 화면으로 전환했습니다.'
+        );
         return;
       }
 
@@ -132,6 +162,17 @@ export function AdminAuthModal({
             : '행운권 추첨 및 참가자 명단 관리를 위해 관리자 비밀번호를 입력해 주세요.'}
         </p>
 
+        {!isFirstRun && authState.envRequired && (
+          <div
+            role="status"
+            className="mt-4 rounded-xl border border-amber-400/35 bg-amber-950/45 px-4 py-3 text-xs leading-relaxed text-amber-100"
+          >
+            Vercel 서버 환경변수(<code className="font-mono">ADMIN_PASSWORD_HASH</code> 또는{' '}
+            <code className="font-mono">ADMIN_PASSCODE</code>)가 아직 등록되지 않았습니다.
+            Vercel Dashboard → Settings → Environment Variables에 등록 후 재배포해 주세요.
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label htmlFor="admin-password-input" className="mb-1.5 block text-sm font-medium text-[#B7E5FF]">
@@ -166,6 +207,15 @@ export function AdminAuthModal({
                 placeholder="비밀번호 다시 입력"
                 className="w-full min-h-[48px] rounded-xl border border-[#39A5FF]/25 bg-[#06152E]/80 px-4 text-base text-white placeholder:text-slate-400 transition-all focus:border-[#39A5FF] focus:outline-none focus:ring-2 focus:ring-[#39A5FF]/30"
               />
+            </div>
+          )}
+
+          {notice && (
+            <div
+              role="status"
+              className="rounded-xl border border-[#39A5FF]/40 bg-[#246BFD]/20 px-4 py-3 text-sm text-[#B7E5FF]"
+            >
+              {notice}
             </div>
           )}
 

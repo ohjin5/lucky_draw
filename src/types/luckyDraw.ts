@@ -101,6 +101,7 @@ export interface AuthSessionState {
   authenticated: boolean;
   needsFirstRunSetup: boolean;
   authSource: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
+  envRequired?: boolean;
 }
 
 export interface DrawStatusResponse {

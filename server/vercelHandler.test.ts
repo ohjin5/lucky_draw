@@ -187,6 +187,45 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
     assert.equal(logoutRes.status, 200);
     assert.equal(logoutRes.json?.success, true);
     assert.match(logoutRes.setCookie[0] || '', /Max-Age=0/);
+    const claimWhenConfigured = await invokeOverHttp(
+      (await import('../api/admin/auth/claim.ts')).default,
+      {
+        method: 'POST',
+        path: '/api/admin/auth/claim',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://lucky-draw-test.vercel.app',
+        },
+        preParsedBody: { password: 'new-password-123' },
+      }
+    );
+    assert.equal(claimWhenConfigured.status, 409);
+    assert.equal(claimWhenConfigured.json?.code, 'ALREADY_CONFIGURED');
+    assert.equal(claimWhenConfigured.json?.needsFirstRunSetup, false);
+
+    // 9. Vercel with no env credentials forces standard login + envRequired guidance
+    delete process.env.ADMIN_PASSWORD_HASH;
+    delete process.env.ADMIN_PASSCODE;
+    const unconfiguredStatus = await invokeOverHttp(statusHandler, {
+      method: 'GET',
+      path: '/api/admin/auth/status',
+    });
+    assert.equal(unconfiguredStatus.status, 200);
+    assert.equal(unconfiguredStatus.json?.needsFirstRunSetup, false);
+    assert.equal(unconfiguredStatus.json?.envRequired, true);
+    assert.equal(unconfiguredStatus.json?.authSource, 'unconfigured');
+
+    const unconfiguredLogin = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'any-password' },
+    });
+    assert.equal(unconfiguredLogin.status, 503);
+    assert.equal(unconfiguredLogin.json?.code, 'ADMIN_ENV_NOT_CONFIGURED');
   } finally {
     if (prevHash === undefined) delete process.env.ADMIN_PASSWORD_HASH;
     else process.env.ADMIN_PASSWORD_HASH = prevHash;

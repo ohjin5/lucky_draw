@@ -101,24 +101,45 @@ function getConfiguredAuthState(): {
 export function getAuthStatus(): {
   needsFirstRunSetup: boolean;
   authSource: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
+  envRequired: boolean;
 } {
   const state = getConfiguredAuthState();
+  const isVercelServerless = process.env.VERCEL === '1';
+  const envRequired = state.source === 'unconfigured' && isVercelServerless;
   return {
-    needsFirstRunSetup: state.source === 'unconfigured',
+    needsFirstRunSetup: state.source === 'unconfigured' && !isVercelServerless,
     authSource: state.source,
+    envRequired,
   };
 }
 
 export function claimInitialAdminPassword(password: string): {
   ok: boolean;
+  code?: 'ALREADY_CONFIGURED' | 'SERVER_ENV_REQUIRED' | 'INVALID_PASSWORD_FORMAT';
   error?: string;
 } {
   const state = getConfiguredAuthState();
   if (state.source !== 'unconfigured') {
-    return { ok: false, error: '관리자 비밀번호가 이미 설정되어 있습니다.' };
+    return {
+      ok: false,
+      code: 'ALREADY_CONFIGURED',
+      error: '관리자 비밀번호가 이미 설정되어 있습니다. 일반 로그인 화면에서 비밀번호를 입력해 주세요.',
+    };
+  }
+  if (process.env.VERCEL === '1') {
+    return {
+      ok: false,
+      code: 'SERVER_ENV_REQUIRED',
+      error:
+        'Vercel 서버리스 환경에서는 환경변수(ADMIN_PASSWORD_HASH 또는 ADMIN_PASSCODE)로 관리자 비밀번호를 설정해야 합니다.',
+    };
   }
   if (typeof password !== 'string' || password.length < 6 || password.length > 100) {
-    return { ok: false, error: '관리자 비밀번호는 6자 이상 100자 이하로 설정해 주세요.' };
+    return {
+      ok: false,
+      code: 'INVALID_PASSWORD_FORMAT',
+      error: '관리자 비밀번호는 6자 이상 100자 이하로 설정해 주세요.',
+    };
   }
   claimedPasscodeHash = hashPasswordScrypt(password);
   return { ok: true };

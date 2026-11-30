@@ -753,6 +753,14 @@ export default function App() {
               }
             }}
             onSuccess={handleAuthSuccess}
+            onRefreshAuth={checkAuthStatus}
+            onSwitchToLogin={() =>
+              setAuthState((prev) => ({
+                ...prev,
+                needsFirstRunSetup: false,
+                authSource: prev.authSource === 'unconfigured' ? 'claimed' : prev.authSource,
+              }))
+            }
           />
         </Suspense>
       )}

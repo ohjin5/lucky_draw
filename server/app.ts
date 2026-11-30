@@ -241,6 +241,7 @@ export function createApiApp(): express.Express {
       authenticated: isRequestAuthenticated(req),
       needsFirstRunSetup: authStatus.needsFirstRunSetup,
       authSource: authStatus.authSource,
+      envRequired: authStatus.envRequired,
     });
   };
   app.get('/api/admin/auth/status', handleAdminAuthStatus);
@@ -251,7 +252,18 @@ export function createApiApp(): express.Express {
     const password = String((req.body as { password?: unknown })?.password || '');
     const claim = claimInitialAdminPassword(password);
     if (!claim.ok) {
-      res.status(400).json({ success: false, code: 'CLAIM_FAILED', message: claim.error });
+      const status =
+        claim.code === 'ALREADY_CONFIGURED'
+          ? 409
+          : claim.code === 'SERVER_ENV_REQUIRED'
+            ? 503
+            : 400;
+      res.status(status).json({
+        success: false,
+        code: claim.code || 'CLAIM_FAILED',
+        needsFirstRunSetup: false,
+        message: claim.error,
+      });
       return;
     }
     const sessionToken = setAdminSessionCookie(req, res);
@@ -277,7 +289,17 @@ export function createApiApp(): express.Express {
       res.status(500).json({
         success: false,
         code: 'SERVER_CONFIG_ERROR',
-        message: '관리자 인증 서버 설정을 확인해 주세요.',
+        message: '관리자 인증 서버 설정(ADMIN_PASSWORD_HASH 형식)을 확인해 주세요.',
+      });
+      return;
+    }
+
+    if (authStatus.envRequired) {
+      res.status(503).json({
+        success: false,
+        code: 'ADMIN_ENV_NOT_CONFIGURED',
+        message:
+          'Vercel 서버 환경변수(ADMIN_PASSWORD_HASH 또는 ADMIN_PASSCODE)가 설정되지 않았습니다. Vercel Settings → Environment Variables에 등록 후 재배포해 주세요.',
       });
       return;
     }
