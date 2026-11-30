@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import publicConfigHandler from '../api/config/public.ts';
 import statusHandler from '../api/admin/auth/status.ts';
 import loginHandler from '../api/admin/auth/login.ts';
 import logoutHandler from '../api/admin/auth/logout.ts';
-import catchAllHandler from '../api/[...route].ts';
+import claimHandler from '../api/admin/auth/claim.ts';
+import indexHandler from '../api/index.ts';
 import { hashPasswordScrypt } from './auth.ts';
 import type { VercelRequestLike } from './vercelHandler.ts';
 
@@ -19,6 +21,7 @@ async function invokeOverHttp(
   }
 ): Promise<{
   status: number;
+  contentType: string;
   setCookie: string[];
   text: string;
   json: Record<string, unknown> | null;
@@ -45,10 +48,6 @@ async function invokeOverHttp(
         'x-forwarded-proto': 'https',
         ...(opts.headers || {}),
       },
-      body:
-        opts.preParsedBody === undefined && opts.method === 'POST'
-          ? undefined
-          : undefined,
     });
 
     const text = await response.text();
@@ -63,6 +62,7 @@ async function invokeOverHttp(
 
     return {
       status: response.status,
+      contentType: response.headers.get('content-type') || '',
       setCookie,
       text,
       json,
@@ -72,19 +72,34 @@ async function invokeOverHttp(
   }
 }
 
-test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpOnly cookie, and protect admin APIs', async () => {
+test('Vercel serverless endpoints return JSON for public config, auth lifecycle, and rewritten api/index routes', async () => {
   const prevHash = process.env.ADMIN_PASSWORD_HASH;
   const prevPass = process.env.ADMIN_PASSCODE;
   const prevSecret = process.env.ADMIN_SESSION_SECRET;
+  const prevApiSecret = process.env.LUCKY_DRAW_API_SECRET;
   const prevVercel = process.env.VERCEL;
 
   try {
     process.env.ADMIN_PASSWORD_HASH = hashPasswordScrypt('vercel-admin-2026');
     delete process.env.ADMIN_PASSCODE;
-    delete process.env.ADMIN_SESSION_SECRET;
+    process.env.ADMIN_SESSION_SECRET = 'vercel-test-session-secret-0123456789';
+    process.env.LUCKY_DRAW_API_SECRET = 'super-secret-apps-script-token';
     process.env.VERCEL = '1';
 
-    // 1. Initial auth status
+    // 1. Public config returns JSON without leaking any secrets
+    const pubRes = await invokeOverHttp(publicConfigHandler, {
+      method: 'GET',
+      path: '/api/config/public',
+    });
+    assert.equal(pubRes.status, 200);
+    assert.match(pubRes.contentType, /application\/json/i);
+    assert.equal(pubRes.json?.appsScriptSecretConfigured, true);
+    assert.equal(typeof pubRes.json?.registrationClosed, 'boolean');
+    assert.equal(pubRes.text.includes('super-secret-apps-script-token'), false);
+    assert.equal(pubRes.text.includes('vercel-test-session-secret'), false);
+    assert.equal(pubRes.text.includes('scrypt:'), false);
+
+    // 2. Initial auth status
     const initialStatus = await invokeOverHttp(statusHandler, {
       method: 'GET',
       path: '/api/admin/auth/status',
@@ -94,7 +109,7 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
     assert.equal(initialStatus.json?.needsFirstRunSetup, false);
     assert.equal(initialStatus.json?.authSource, 'env');
 
-    // 2. Wrong password returns 401 JSON
+    // 3. Wrong password returns 401 JSON
     const badLogin = await invokeOverHttp(loginHandler, {
       method: 'POST',
       path: '/api/admin/auth/login',
@@ -108,7 +123,7 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
     assert.equal(badLogin.json?.success, false);
     assert.equal(badLogin.json?.code, 'INVALID_PASSWORD');
 
-    // 3. Valid login with Vercel pre-parsed req.body returns sessionToken + HttpOnly Secure cookie
+    // 4. Valid login sets HttpOnly Secure cookie and returns sessionToken
     const goodLogin = await invokeOverHttp(loginHandler, {
       method: 'POST',
       path: '/api/admin/auth/login',
@@ -127,10 +142,9 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
     assert.match(setCookieHeader, /lucky_draw_admin_session=/);
     assert.match(setCookieHeader, /HttpOnly/i);
     assert.match(setCookieHeader, /Secure/i);
-
     const cookiePair = setCookieHeader.split(';')[0];
 
-    // 4. Auth status recognizes the signed cookie
+    // 5. Auth status persists session via cookie
     const authedStatus = await invokeOverHttp(statusHandler, {
       method: 'GET',
       path: '/api/admin/auth/status',
@@ -139,43 +153,92 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
     assert.equal(authedStatus.status, 200);
     assert.equal(authedStatus.json?.authenticated, true);
 
-    // 5. Protected catch-all route rejects without auth and passes with cookie
-    const unauthParticipants = await invokeOverHttp(catchAllHandler, {
+    // 6. api/index.ts rejects unauthenticated access and handles rewritten __vercel_path routes
+    const unauthParticipants = await invokeOverHttp(indexHandler, {
       method: 'GET',
-      path: '/api/admin/participants?mode=simulation',
+      path: '/api/index?__vercel_path=admin/participants&mode=simulation',
     });
     assert.equal(unauthParticipants.status, 401);
     assert.equal(unauthParticipants.json?.code, 'UNAUTHORIZED');
 
-    const authedParticipants = await invokeOverHttp(catchAllHandler, {
+    const authedParticipants = await invokeOverHttp(indexHandler, {
       method: 'GET',
-      path: '/api/admin/participants?mode=simulation',
+      path: '/api/index?__vercel_path=admin/participants&mode=simulation',
       headers: { cookie: cookiePair },
     });
     assert.equal(authedParticipants.status, 200);
     assert.equal(authedParticipants.json?.success, true);
     assert.equal(Array.isArray(authedParticipants.json?.participants), true);
 
-    // 6. Catch-all handles Vercel query.route rewrite style & apps-script-code
-    const scriptRes = await invokeOverHttp(catchAllHandler, {
+    // 7. Rewritten prizes, simulation draw execution, history, and apps-script-code via api/index.ts
+    const prizesRes = await invokeOverHttp(indexHandler, {
       method: 'GET',
-      path: '/?route=admin&route=apps-script-code',
-      query: { route: ['admin', 'apps-script-code'] },
+      path: '/api/index?__vercel_path=admin/prizes',
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(prizesRes.status, 200);
+    assert.equal(prizesRes.json?.success, true);
+    assert.equal(Array.isArray(prizesRes.json?.prizes), true);
+
+    const drawRes = await invokeOverHttp(indexHandler, {
+      method: 'POST',
+      path: '/api/index?__vercel_path=admin/draw/execute',
+      headers: {
+        cookie: cookiePair,
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: {
+        requestId: 'REQ-VERCEL-SIM-1',
+        prizeId: 'PRIZE-3',
+        mode: 'simulation',
+      },
+    });
+    assert.equal(drawRes.status, 200);
+    assert.equal(drawRes.json?.success, true);
+    assert.equal(drawRes.json?.mode, 'simulation');
+
+    const historyRes = await invokeOverHttp(indexHandler, {
+      method: 'GET',
+      path: '/api/index?__vercel_path=admin/draw/history&mode=simulation',
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(historyRes.status, 200);
+    assert.equal(historyRes.json?.success, true);
+    assert.equal(Array.isArray(historyRes.json?.winners), true);
+
+    const scriptRes = await invokeOverHttp(indexHandler, {
+      method: 'GET',
+      path: '/api/index?__vercel_path=admin/apps-script-code',
       headers: { cookie: cookiePair },
     });
     assert.equal(scriptRes.status, 200);
     assert.equal(scriptRes.json?.success, true);
     assert.equal(typeof scriptRes.json?.code, 'string');
 
-    // 7. Unknown /api route always returns 404 JSON
-    const notFoundRes = await invokeOverHttp(catchAllHandler, {
+    // 8. Unknown /api route always returns 404 JSON
+    const notFoundRes = await invokeOverHttp(indexHandler, {
       method: 'GET',
-      path: '/api/unknown/endpoint',
+      path: '/api/index?__vercel_path=unknown/endpoint',
     });
     assert.equal(notFoundRes.status, 404);
     assert.equal(notFoundRes.json?.code, 'API_NOT_FOUND');
 
-    // 8. Logout clears cookie
+    // 9. Claim when configured returns 409 ALREADY_CONFIGURED
+    const claimWhenConfigured = await invokeOverHttp(claimHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/claim',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'new-password-123' },
+    });
+    assert.equal(claimWhenConfigured.status, 409);
+    assert.equal(claimWhenConfigured.json?.code, 'ALREADY_CONFIGURED');
+    assert.equal(claimWhenConfigured.json?.needsFirstRunSetup, false);
+
+    // 10. Logout clears cookie
     const logoutRes = await invokeOverHttp(logoutHandler, {
       method: 'POST',
       path: '/api/admin/auth/logout',
@@ -187,23 +250,8 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
     assert.equal(logoutRes.status, 200);
     assert.equal(logoutRes.json?.success, true);
     assert.match(logoutRes.setCookie[0] || '', /Max-Age=0/);
-    const claimWhenConfigured = await invokeOverHttp(
-      (await import('../api/admin/auth/claim.ts')).default,
-      {
-        method: 'POST',
-        path: '/api/admin/auth/claim',
-        headers: {
-          'content-type': 'application/json',
-          origin: 'https://lucky-draw-test.vercel.app',
-        },
-        preParsedBody: { password: 'new-password-123' },
-      }
-    );
-    assert.equal(claimWhenConfigured.status, 409);
-    assert.equal(claimWhenConfigured.json?.code, 'ALREADY_CONFIGURED');
-    assert.equal(claimWhenConfigured.json?.needsFirstRunSetup, false);
 
-    // 9. Vercel with no env credentials forces standard login + envRequired guidance
+    // 11. Vercel with no env credentials forces standard login + envRequired guidance
     delete process.env.ADMIN_PASSWORD_HASH;
     delete process.env.ADMIN_PASSCODE;
     const unconfiguredStatus = await invokeOverHttp(statusHandler, {
@@ -225,7 +273,93 @@ test('Vercel serverless auth & catch-all endpoints enforce password, issue HttpO
       preParsedBody: { password: 'any-password' },
     });
     assert.equal(unconfiguredLogin.status, 503);
-    assert.equal(unconfiguredLogin.json?.code, 'ADMIN_ENV_NOT_CONFIGURED');
+    assert.equal(unconfiguredLogin.json?.code, 'AUTH_NOT_CONFIGURED');
+  } finally {
+    if (prevHash === undefined) delete process.env.ADMIN_PASSWORD_HASH;
+    else process.env.ADMIN_PASSWORD_HASH = prevHash;
+    if (prevPass === undefined) delete process.env.ADMIN_PASSCODE;
+    else process.env.ADMIN_PASSCODE = prevPass;
+    if (prevSecret === undefined) delete process.env.ADMIN_SESSION_SECRET;
+    else process.env.ADMIN_SESSION_SECRET = prevSecret;
+    if (prevApiSecret === undefined) delete process.env.LUCKY_DRAW_API_SECRET;
+    else process.env.LUCKY_DRAW_API_SECRET = prevApiSecret;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+  }
+});
+
+test('Vercel login works with ADMIN_PASSCODE only (without ADMIN_PASSWORD_HASH or ADMIN_SESSION_SECRET), trimming whitespace/quotes and parsing Buffer bodies', async () => {
+  const prevHash = process.env.ADMIN_PASSWORD_HASH;
+  const prevPass = process.env.ADMIN_PASSCODE;
+  const prevSecret = process.env.ADMIN_SESSION_SECRET;
+  const prevVercel = process.env.VERCEL;
+
+  try {
+    process.env.ADMIN_PASSWORD_HASH = '""';
+    process.env.ADMIN_PASSCODE = ' "festa-pass-2026" ';
+    delete process.env.ADMIN_SESSION_SECRET;
+    process.env.VERCEL = '1';
+
+    const statusBefore = await invokeOverHttp(statusHandler, {
+      method: 'GET',
+      path: '/api/admin/auth/status',
+    });
+    assert.equal(statusBefore.status, 200);
+    assert.equal(statusBefore.json?.authSource, 'env');
+    assert.equal(statusBefore.json?.needsFirstRunSetup, false);
+    assert.equal(statusBefore.json?.envRequired, false);
+
+    // Empty body returns 400 PASSWORD_REQUIRED (distinct from 401 INVALID_PASSWORD)
+    const emptyRes = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: {},
+    });
+    assert.equal(emptyRes.status, 400);
+    assert.equal(emptyRes.json?.code, 'PASSWORD_REQUIRED');
+
+    // Wrong password returns 401 INVALID_PASSWORD
+    const wrongRes = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'wrong-passcode' },
+    });
+    assert.equal(wrongRes.status, 401);
+    assert.equal(wrongRes.json?.code, 'INVALID_PASSWORD');
+
+    // Buffer preParsedBody with trailing space succeeds against ADMIN_PASSCODE
+    const loginRes = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: Buffer.from(JSON.stringify({ password: ' festa-pass-2026 ' }), 'utf8'),
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.json?.success, true);
+    assert.equal(loginRes.json?.authenticated, true);
+
+    const cookiePair = (loginRes.setCookie[0] || '').split(';')[0];
+    assert.match(cookiePair, /lucky_draw_admin_session=/);
+
+    // Status endpoint recognizes the cookie even without ADMIN_SESSION_SECRET
+    const statusAfter = await invokeOverHttp(statusHandler, {
+      method: 'GET',
+      path: '/api/admin/auth/status',
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(statusAfter.status, 200);
+    assert.equal(statusAfter.json?.authenticated, true);
   } finally {
     if (prevHash === undefined) delete process.env.ADMIN_PASSWORD_HASH;
     else process.env.ADMIN_PASSWORD_HASH = prevHash;

@@ -7,15 +7,32 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const ephemSessionSecret = crypto.randomBytes(32);
 let claimedPasscodeHash: string | null = null;
 
+function normalizeEnvValue(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (trimmed === '""' || trimmed === "''") return '';
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function isVercelRuntime(): boolean {
+  return process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+}
+
 function getSessionSecret(): Buffer {
-  const configured = (process.env.ADMIN_SESSION_SECRET || '').trim();
+  const configured = normalizeEnvValue(process.env.ADMIN_SESSION_SECRET);
   if (configured.length >= 16) {
     return crypto.createHash('sha256').update(configured).digest();
   }
   const envCredential =
-    (process.env.ADMIN_PASSWORD_HASH || '').trim() ||
-    (process.env.ADMIN_PASSCODE || '').trim();
-  if (envCredential.length > 0 && (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production')) {
+    normalizeEnvValue(process.env.ADMIN_PASSWORD_HASH) ||
+    normalizeEnvValue(process.env.ADMIN_PASSCODE);
+  if (envCredential.length > 0 && (isVercelRuntime() || process.env.NODE_ENV === 'production')) {
     return crypto
       .createHash('sha256')
       .update(`lucky-draw-session-v1:${envCredential}`)
@@ -45,7 +62,7 @@ function getConfiguredAuthState(): {
   source: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
   verify: (password: string) => boolean;
 } {
-  const envHash = (process.env.ADMIN_PASSWORD_HASH || '').trim();
+  const envHash = normalizeEnvValue(process.env.ADMIN_PASSWORD_HASH);
   if (envHash.length > 0) {
     const parts = envHash.split(':');
     const validScryptFormat =
@@ -59,7 +76,9 @@ function getConfiguredAuthState(): {
         source: 'env',
         verify: (pw) => {
           try {
-            return verifyPasswordScrypt(pw, envHash);
+            if (verifyPasswordScrypt(pw, envHash)) return true;
+            const trimmed = pw.trim();
+            return trimmed !== pw && trimmed.length > 0 && verifyPasswordScrypt(trimmed, envHash);
           } catch {
             return false;
           }
@@ -72,14 +91,18 @@ function getConfiguredAuthState(): {
     };
   }
 
-  const envPasscode = (process.env.ADMIN_PASSCODE || '').trim();
+  const envPasscode = normalizeEnvValue(process.env.ADMIN_PASSCODE);
   if (envPasscode.length > 0) {
     const expectedDigest = crypto.createHash('sha256').update(envPasscode).digest();
     return {
       source: 'env',
       verify: (pw) => {
-        const candidateDigest = crypto.createHash('sha256').update(pw).digest();
-        return crypto.timingSafeEqual(candidateDigest, expectedDigest);
+        const trimmed = pw.trim();
+        if (!trimmed) return false;
+        const rawDigest = crypto.createHash('sha256').update(pw).digest();
+        if (crypto.timingSafeEqual(rawDigest, expectedDigest)) return true;
+        const trimmedDigest = crypto.createHash('sha256').update(trimmed).digest();
+        return crypto.timingSafeEqual(trimmedDigest, expectedDigest);
       },
     };
   }
@@ -104,7 +127,7 @@ export function getAuthStatus(): {
   envRequired: boolean;
 } {
   const state = getConfiguredAuthState();
-  const isVercelServerless = process.env.VERCEL === '1';
+  const isVercelServerless = isVercelRuntime();
   const envRequired = state.source === 'unconfigured' && isVercelServerless;
   return {
     needsFirstRunSetup: state.source === 'unconfigured' && !isVercelServerless,
@@ -126,7 +149,7 @@ export function claimInitialAdminPassword(password: string): {
       error: '관리자 비밀번호가 이미 설정되어 있습니다. 일반 로그인 화면에서 비밀번호를 입력해 주세요.',
     };
   }
-  if (process.env.VERCEL === '1') {
+  if (isVercelRuntime()) {
     return {
       ok: false,
       code: 'SERVER_ENV_REQUIRED',
@@ -237,7 +260,7 @@ function isHttpsRequest(req: Request): boolean {
   return (
     req.secure ||
     fwdProto === 'https' ||
-    process.env.VERCEL === '1' ||
+    isVercelRuntime() ||
     host.includes('.run.app') ||
     host.includes('.vercel.app') ||
     origin.startsWith('https://') ||

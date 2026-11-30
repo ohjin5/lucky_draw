@@ -53,11 +53,20 @@ export function createApiApp(): express.Express {
   // Guard for serverless runtimes (such as Vercel) that pre-consume the stream and populate req.body
   // without setting Express's internal req._body flag.
   app.use((req, _res, next) => {
-    if (req.body !== undefined) {
-      if (typeof req.body === 'string') {
+    const rawBody = req.body as unknown;
+    if (rawBody !== undefined && rawBody !== null) {
+      let textBody: string | null = null;
+      if (Buffer.isBuffer(rawBody)) {
+        textBody = rawBody.toString('utf8');
+      } else if (typeof rawBody === 'string') {
+        textBody = rawBody;
+      }
+
+      if (textBody !== null) {
+        const trimmed = textBody.trim();
         const contentType = String(req.headers['content-type'] || '').toLowerCase();
-        if (contentType.includes('application/json') || contentType.includes('+json')) {
-          const trimmed = req.body.trim();
+        const looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[');
+        if (contentType.includes('application/json') || contentType.includes('+json') || looksLikeJson) {
           if (!trimmed) {
             req.body = {};
           } else {
@@ -71,8 +80,13 @@ export function createApiApp(): express.Express {
             }
           }
         }
+        (req as express.Request & { _body?: boolean })._body = true;
+      } else if (typeof rawBody === 'object') {
+        const hasKeys = Object.keys(rawBody as Record<string, unknown>).length > 0;
+        if (hasKeys || req.readableEnded || !req.readable) {
+          (req as express.Request & { _body?: boolean })._body = true;
+        }
       }
-      (req as express.Request & { _body?: boolean })._body = true;
     }
     next();
   });
@@ -288,7 +302,7 @@ export function createApiApp(): express.Express {
     if (authStatus.authSource === 'invalid_config') {
       res.status(500).json({
         success: false,
-        code: 'SERVER_CONFIG_ERROR',
+        code: 'INVALID_AUTH_CONFIG',
         message: '관리자 인증 서버 설정(ADMIN_PASSWORD_HASH 형식)을 확인해 주세요.',
       });
       return;
@@ -297,9 +311,9 @@ export function createApiApp(): express.Express {
     if (authStatus.envRequired) {
       res.status(503).json({
         success: false,
-        code: 'ADMIN_ENV_NOT_CONFIGURED',
+        code: 'AUTH_NOT_CONFIGURED',
         message:
-          'Vercel 서버 환경변수(ADMIN_PASSWORD_HASH 또는 ADMIN_PASSCODE)가 설정되지 않았습니다. Vercel Settings → Environment Variables에 등록 후 재배포해 주세요.',
+          '서버 환경변수(ADMIN_PASSWORD_HASH 또는 ADMIN_PASSCODE)가 설정되지 않았습니다. Vercel Settings → Environment Variables에 등록 후 재배포해 주세요.',
       });
       return;
     }
@@ -313,7 +327,26 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const password = String((req.body as { password?: unknown })?.password || '');
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      password?: unknown;
+      passcode?: unknown;
+    };
+    const password =
+      typeof body.password === 'string'
+        ? body.password
+        : typeof body.passcode === 'string'
+          ? body.passcode
+          : '';
+
+    if (!password.trim()) {
+      res.status(400).json({
+        success: false,
+        code: 'PASSWORD_REQUIRED',
+        message: '관리자 비밀번호를 입력해 주세요.',
+      });
+      return;
+    }
+
     if (!verifyAdminPassword(password)) {
       res.status(401).json({
         success: false,

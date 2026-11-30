@@ -6,35 +6,54 @@ export interface VercelRequestLike extends IncomingMessage {
   query?: Record<string, string | string[] | undefined>;
 }
 
+function getQuerySegments(val: string | string[] | undefined): string[] {
+  if (!val) return [];
+  const rawList = Array.isArray(val) ? val : [val];
+  return rawList
+    .flatMap((entry) => String(entry).split('/'))
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function normalizeVercelUrl(req: VercelRequestLike, forcedPath?: string): void {
   const rawUrl = req.url || '/';
   const qIdx = rawUrl.indexOf('?');
+  const rawPathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
   const rawSearch = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+  const params = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : '');
 
   if (forcedPath) {
-    const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
-    if (pathname !== forcedPath) {
-      req.url = `${forcedPath}${rawSearch}`;
-    }
+    params.delete('__vercel_path');
+    params.delete('route');
+    const qs = params.toString();
+    req.url = `${forcedPath}${qs ? `?${qs}` : ''}`;
     return;
   }
 
-  if (!rawUrl.startsWith('/api')) {
-    const routeParam = req.query?.route;
-    if (routeParam) {
-      const segments = Array.isArray(routeParam) ? routeParam : [routeParam];
-      const joined = segments
-        .map((s) => String(s).replace(/^\/+|\/+$/g, ''))
-        .filter(Boolean)
-        .join('/');
-      const params = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : '');
-      params.delete('route');
-      const qs = params.toString();
-      req.url = `/api/${joined}${qs ? `?${qs}` : ''}`;
-      return;
-    }
-    req.url = rawUrl.startsWith('/') ? `/api${rawUrl}` : `/api/${rawUrl}`;
+  const rewriteSegments = getQuerySegments(
+    req.query?.__vercel_path ?? params.get('__vercel_path') ?? req.query?.route
+  );
+  params.delete('__vercel_path');
+  params.delete('route');
+  const qs = params.toString();
+
+  if (rewriteSegments.length > 0) {
+    req.url = `/api/${rewriteSegments.join('/')}${qs ? `?${qs}` : ''}`;
+    return;
   }
+
+  if (rawPathname === '/api/index' || rawPathname === '/api/index/') {
+    req.url = `/api${qs ? `?${qs}` : ''}`;
+    return;
+  }
+
+  if (!rawPathname.startsWith('/api')) {
+    const cleaned = rawPathname.replace(/^\/+/, '');
+    req.url = cleaned ? `/api/${cleaned}${qs ? `?${qs}` : ''}` : `/api${qs ? `?${qs}` : ''}`;
+    return;
+  }
+
+  req.url = `${rawPathname}${qs ? `?${qs}` : ''}`;
 }
 
 export function createVercelHandler(forcedPath?: string) {
