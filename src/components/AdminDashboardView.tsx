@@ -17,7 +17,7 @@ import {
   UserX,
   XCircle,
 } from 'lucide-react';
-import { adminFetch } from '../utils/adminApi';
+import { adminFetch, readSafeJsonResponse } from '../utils/adminApi';
 import { formatWinnersCsv } from '../utils/drawLogic';
 import type {
   DrawHistoryItem,
@@ -274,9 +274,11 @@ export function AdminDashboardView({
           mode,
         }),
       });
-      const data = (await res.json()) as { success?: boolean; message?: string };
-      if (!res.ok || !data.success) {
-        showErr(data.message || '당첨 무효 처리에 실패했습니다.');
+      const parsed = await readSafeJsonResponse<{ success?: boolean; message?: string }>(res);
+      if (!res.ok || !parsed.isJson || !parsed.data?.success) {
+        showErr(
+          (parsed.isJson && parsed.data?.message) || '당첨 무효 처리에 실패했습니다.'
+        );
         return;
       }
       await onRefreshData();
@@ -351,9 +353,9 @@ export function AdminDashboardView({
     if (!appsScriptCode) {
       try {
         const res = await adminFetch('/api/admin/apps-script-code');
-        const data = (await res.json()) as { success?: boolean; code?: string };
-        if (data.success && data.code) {
-          setAppsScriptCode(data.code);
+        const parsed = await readSafeJsonResponse<{ success?: boolean; code?: string }>(res);
+        if (parsed.isJson && parsed.data?.success && parsed.data.code) {
+          setAppsScriptCode(parsed.data.code);
         }
       } catch {
         setAppsScriptCode('// Code.gs를 불러오지 못했습니다.');

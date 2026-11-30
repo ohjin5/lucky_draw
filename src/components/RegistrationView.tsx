@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, CheckCircle2, Lock, Shield, Sparkles } from 'lucide-react';
 import { validateRegistrationInput } from '../utils/drawLogic';
+import { readSafeJsonResponse } from '../utils/adminApi';
 import type { Participant } from '../types/luckyDraw';
 
 interface PublicConfig {
@@ -42,10 +43,11 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
 
   useEffect(() => {
     fetch('/api/config/public')
-      .then((res) => res.json())
-      .then((data: PublicConfig) => {
-        setConfig(data);
-        if (!data.appsScriptSecretConfigured) {
+      .then((res) => readSafeJsonResponse<PublicConfig>(res))
+      .then((parsed) => {
+        if (!parsed.ok || !parsed.isJson || !parsed.data) return;
+        setConfig(parsed.data);
+        if (!parsed.data.appsScriptSecretConfigured) {
           setSimulationPreview(true);
         }
       })
@@ -87,20 +89,21 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
         }),
       });
 
-      const data = (await res.json()) as {
+      const parsed = await readSafeJsonResponse<{
         success?: boolean;
         code?: string;
         mode?: string;
         message?: string;
         participant?: Participant;
-      };
+      }>(res);
+      const data = parsed.data;
 
-      if (!res.ok || !data.success) {
-        if (data.code === 'DUPLICATE') {
+      if (!res.ok || !parsed.isJson || !data || !data.success) {
+        if (data?.code === 'DUPLICATE') {
           setErrorMessage('이미 등록된 참가자입니다.');
         } else {
           setErrorMessage(
-            data.message || '등록 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+            data?.message || '등록 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.'
           );
         }
         return;

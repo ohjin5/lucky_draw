@@ -33,14 +33,33 @@ export function verifyPasswordScrypt(password: string, storedHash: string): bool
 }
 
 function getConfiguredAuthState(): {
-  source: 'env' | 'claimed' | 'unconfigured';
+  source: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
   verify: (password: string) => boolean;
 } {
   const envHash = (process.env.ADMIN_PASSWORD_HASH || '').trim();
-  if (envHash.startsWith('scrypt:')) {
+  if (envHash.length > 0) {
+    const parts = envHash.split(':');
+    const validScryptFormat =
+      parts.length === 3 &&
+      parts[0] === 'scrypt' &&
+      parts[1].length >= 8 &&
+      /^[0-9a-f]+$/i.test(parts[2]) &&
+      parts[2].length === 128;
+    if (validScryptFormat) {
+      return {
+        source: 'env',
+        verify: (pw) => {
+          try {
+            return verifyPasswordScrypt(pw, envHash);
+          } catch {
+            return false;
+          }
+        },
+      };
+    }
     return {
-      source: 'env',
-      verify: (pw) => verifyPasswordScrypt(pw, envHash),
+      source: 'invalid_config',
+      verify: () => false,
     };
   }
 
@@ -72,7 +91,7 @@ function getConfiguredAuthState(): {
 
 export function getAuthStatus(): {
   needsFirstRunSetup: boolean;
-  authSource: 'env' | 'claimed' | 'unconfigured';
+  authSource: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
 } {
   const state = getConfiguredAuthState();
   return {
@@ -236,8 +255,9 @@ export function verifyCsrfAndOrigin(req: Request, res: Response, next: NextFunct
 
   if (origin && host) {
     try {
-      const originHost = new URL(origin).host;
-      if (originHost !== host) {
+      const originHost = new URL(origin).host.replace(/:(80|443)$/, '');
+      const normalizedHost = host.replace(/:(80|443)$/, '');
+      if (originHost !== normalizedHost) {
         res.status(403).json({ success: false, message: '허용되지 않은 Origin 요청입니다.' });
         return;
       }

@@ -213,39 +213,53 @@ app.post('/api/register', verifyCsrfAndOrigin, async (req, res) => {
 });
 
 // Admin Auth Status
-app.get('/api/admin/auth/status', (req, res) => {
+const handleAdminAuthStatus: express.RequestHandler = (req, res) => {
   const authStatus = getAuthStatus();
   res.json({
     authenticated: isRequestAuthenticated(req),
     needsFirstRunSetup: authStatus.needsFirstRunSetup,
     authSource: authStatus.authSource,
   });
-});
+};
+app.get('/api/admin/auth/status', handleAdminAuthStatus);
+app.get('/api/admin/auth-status', handleAdminAuthStatus);
 
 // First-run Admin Passcode Setup (only when env passcode/hash is unset)
-app.post('/api/admin/auth/claim', verifyCsrfAndOrigin, (req, res) => {
+const handleAdminAuthClaim: express.RequestHandler = (req, res) => {
   const password = String((req.body as { password?: unknown })?.password || '');
   const claim = claimInitialAdminPassword(password);
   if (!claim.ok) {
-    res.status(400).json({ success: false, message: claim.error });
+    res.status(400).json({ success: false, code: 'CLAIM_FAILED', message: claim.error });
     return;
   }
   const sessionToken = setAdminSessionCookie(req, res);
   res.json({ success: true, authenticated: true, sessionToken });
-});
+};
+app.post('/api/admin/auth/claim', verifyCsrfAndOrigin, handleAdminAuthClaim);
+app.post('/api/admin/claim', verifyCsrfAndOrigin, handleAdminAuthClaim);
 
-// Admin Login
-app.post('/api/admin/auth/login', verifyCsrfAndOrigin, (req, res) => {
+// Admin Login (handled strictly on Express server, never forwarded to Apps Script or SPA HTML)
+const handleAdminLogin: express.RequestHandler = (req, res) => {
   const rate = loginIpLimiter.check(getClientIp(req));
   if (!rate.allowed) {
     res.status(429).json({
       success: false,
+      code: 'RATE_LIMITED',
       message: `로그인 시도가 너무 많습니다. ${rate.retryAfterSec}초 후 다시 시도해 주세요.`,
     });
     return;
   }
 
   const authStatus = getAuthStatus();
+  if (authStatus.authSource === 'invalid_config') {
+    res.status(500).json({
+      success: false,
+      code: 'SERVER_CONFIG_ERROR',
+      message: '관리자 인증 서버 설정을 확인해 주세요.',
+    });
+    return;
+  }
+
   if (authStatus.needsFirstRunSetup) {
     res.status(400).json({
       success: false,
@@ -259,20 +273,25 @@ app.post('/api/admin/auth/login', verifyCsrfAndOrigin, (req, res) => {
   if (!verifyAdminPassword(password)) {
     res.status(401).json({
       success: false,
-      message: '관리자 비밀번호가 일치하지 않습니다.',
+      code: 'INVALID_PASSWORD',
+      message: '관리자 비밀번호가 올바르지 않습니다.',
     });
     return;
   }
 
   const sessionToken = setAdminSessionCookie(req, res);
   res.json({ success: true, authenticated: true, sessionToken });
-});
+};
+app.post('/api/admin/auth/login', verifyCsrfAndOrigin, handleAdminLogin);
+app.post('/api/admin/login', verifyCsrfAndOrigin, handleAdminLogin);
 
 // Admin Logout
-app.post('/api/admin/auth/logout', verifyCsrfAndOrigin, (req, res) => {
+const handleAdminLogout: express.RequestHandler = (req, res) => {
   clearAdminSessionCookie(req, res);
   res.json({ success: true });
-});
+};
+app.post('/api/admin/auth/logout', verifyCsrfAndOrigin, handleAdminLogout);
+app.post('/api/admin/logout', verifyCsrfAndOrigin, handleAdminLogout);
 
 // Protected Admin Routes
 app.get('/api/admin/status', requireAdminAuth, async (_req, res) => {
@@ -850,6 +869,41 @@ app.get('/api/admin/apps-script-code', requireAdminAuth, (_req, res) => {
   }
 });
 
+// Guarantee all unknown /api/* routes and /api/* errors return JSON (never HTML)
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({
+    success: false,
+    code: 'API_NOT_FOUND',
+    message: '요청한 API 경로를 찾을 수 없습니다.',
+  });
+});
+
+app.use(
+  (
+    err: unknown,
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ): void => {
+    if (!req.path.startsWith('/api/')) {
+      next(err);
+      return;
+    }
+    const status =
+      typeof (err as { status?: unknown })?.status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      success: false,
+      code: status === 400 ? 'INVALID_REQUEST_BODY' : 'INTERNAL_SERVER_ERROR',
+      message:
+        status === 400
+          ? '잘못된 JSON 요청 본문입니다.'
+          : '서버 요청 처리 중 오류가 발생했습니다.',
+    });
+  }
+);
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   const httpServer = http.createServer(app);
@@ -867,7 +921,15 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({
+          success: false,
+          code: 'API_NOT_FOUND',
+          message: '요청한 API 경로를 찾을 수 없습니다.',
+        });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

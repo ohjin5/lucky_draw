@@ -100,7 +100,7 @@ export interface SystemCapabilities {
 export interface AuthSessionState {
   authenticated: boolean;
   needsFirstRunSetup: boolean;
-  authSource: 'env' | 'claimed' | 'unconfigured';
+  authSource: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
 }
 
 export interface DrawStatusResponse {

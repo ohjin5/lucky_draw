@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Lock, ShieldCheck, X } from 'lucide-react';
-import { adminFetch } from '../utils/adminApi';
+import { adminFetch, readSafeJsonResponse } from '../utils/adminApi';
 import type { AuthSessionState } from '../types/luckyDraw';
 
 interface AdminAuthModalProps {
@@ -72,21 +72,30 @@ export function AdminAuthModal({
         },
         body: JSON.stringify({ password }),
       });
-      const data = (await res.json()) as {
+      const parsed = await readSafeJsonResponse<{
         success?: boolean;
+        authenticated?: boolean;
+        code?: string;
         message?: string;
         sessionToken?: string;
-      };
-      if (!res.ok || !data.success) {
-        setError(data.message || '관리자 인증에 실패했습니다.');
+      }>(res);
+
+      if (!parsed.isJson || !parsed.data) {
+        setError('관리자 인증 서버에 연결할 수 없습니다.');
         return;
       }
-      await onSuccess(data.sessionToken);
+
+      if (!res.ok || !parsed.data.success) {
+        setError(parsed.data.message || '관리자 인증에 실패했습니다.');
+        return;
+      }
+
+      await onSuccess(parsed.data.sessionToken);
     } catch (err) {
       setError(
         err instanceof Error && err.message
           ? err.message
-          : '서버와 통신하는 중 오류가 발생했습니다.'
+          : '관리자 인증 서버에 연결할 수 없습니다.'
       );
     } finally {
       setLoading(false);

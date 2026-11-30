@@ -17,7 +17,7 @@ const DigitalNameShuffleArena = lazy(() =>
 const QrCodeModal = lazy(() =>
   import('./components/QrCodeModal').then((m) => ({ default: m.QrCodeModal }))
 );
-import { adminFetch, setAdminSessionToken } from './utils/adminApi';
+import { adminFetch, readSafeJsonResponse, setAdminSessionToken } from './utils/adminApi';
 import { DEFAULT_SETTINGS } from './utils/defaults';
 import {
   createDefaultSimulationPrizes,
@@ -170,12 +170,23 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const checkAuthStatus = useCallback(async (): Promise<AuthSessionState> => {
+  const checkAuthStatus = useCallback(async (): Promise<
+    AuthSessionState & { reachable?: boolean }
+  > => {
     try {
       const res = await adminFetch('/api/admin/auth/status');
-      const data = (await res.json()) as AuthSessionState;
-      setAuthState(data);
-      return data;
+      const parsed = await readSafeJsonResponse<AuthSessionState>(res);
+      if (!res.ok || !parsed.isJson || !parsed.data) {
+        const fallback: AuthSessionState = {
+          authenticated: false,
+          needsFirstRunSetup: false,
+          authSource: 'unconfigured',
+        };
+        setAuthState(fallback);
+        return { ...fallback, reachable: false };
+      }
+      setAuthState(parsed.data);
+      return { ...parsed.data, reachable: true };
     } catch {
       const fallback: AuthSessionState = {
         authenticated: false,
@@ -183,7 +194,7 @@ export default function App() {
         authSource: 'unconfigured',
       };
       setAuthState(fallback);
-      return fallback;
+      return { ...fallback, reachable: false };
     } finally {
       setAuthChecked(true);
     }
@@ -207,9 +218,9 @@ export default function App() {
     try {
       void adminFetch('/api/admin/status')
         .then(async (statusRes) => {
-          if (statusRes.ok) {
-            const cap = (await statusRes.json()) as SystemCapabilities;
-            setCapabilities(cap);
+          const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
+          if (statusRes.ok && capParsed.isJson && capParsed.data) {
+            setCapabilities(capParsed.data);
           }
         })
         .catch(() => {
@@ -231,10 +242,18 @@ export default function App() {
         return;
       }
 
+      const [pParsed, dsParsed, prParsed, hParsed, sParsed] = await Promise.all([
+        readSafeJsonResponse<ParticipantsResponse>(pRes),
+        readSafeJsonResponse<DrawStatusResponse>(dsRes),
+        readSafeJsonResponse<{ prizes?: Prize[] }>(prRes),
+        readSafeJsonResponse<{ winners?: WinnerRecord[]; history?: DrawHistoryItem[] }>(hRes),
+        readSafeJsonResponse<{ settings?: EventSettings }>(sRes),
+      ]);
+
       let participantsFetchError = '';
       let fetchedParticipantsCount = 0;
-      if (pRes.ok) {
-        const pData = (await pRes.json()) as ParticipantsResponse;
+      if (pRes.ok && pParsed.isJson && pParsed.data) {
+        const pData = pParsed.data;
         if (pData.success === false) {
           setLiveParticipants([]);
           setLiveStats({ totalResponses: 0, validCount: 0, duplicateCount: 0 });
@@ -250,42 +269,30 @@ export default function App() {
           });
         }
       } else {
-        participantsFetchError = 'Google Apps Script 참가자 명단 조회에 실패했습니다.';
-        try {
-          const errJson = (await pRes.json()) as { message?: string };
-          if (errJson.message) participantsFetchError = errJson.message;
-        } catch {
-          // keep default error message
-        }
+        participantsFetchError =
+          (pParsed.isJson && pParsed.data?.message) ||
+          'Google Apps Script 참가자 명단 조회에 실패했습니다.';
         setLiveParticipants([]);
         setLiveStats({ totalResponses: 0, validCount: 0, duplicateCount: 0 });
       }
 
       let dsData: DrawStatusResponse | null = null;
       let dsError = '';
-      if (dsRes.ok) {
-        dsData = (await dsRes.json()) as DrawStatusResponse;
+      if (dsRes.ok && dsParsed.isJson && dsParsed.data) {
+        dsData = dsParsed.data;
         if (dsData.success === false) {
           dsError = dsData.message || '추첨 상태(drawStatus) 조회에 실패했습니다.';
         }
       } else {
-        dsError = '추첨 서버(drawStatus)와 연결할 수 없습니다.';
-        try {
-          const errJson = (await dsRes.json()) as { message?: string };
-          if (errJson.message) dsError = errJson.message;
-        } catch {
-          // keep default error message
-        }
+        dsError =
+          (dsParsed.isJson && dsParsed.data?.message) ||
+          '추첨 서버(drawStatus)와 연결할 수 없습니다.';
       }
 
       let nextWinners: WinnerRecord[] = [];
-      if (hRes.ok) {
-        const hData = (await hRes.json()) as {
-          winners?: WinnerRecord[];
-          history?: DrawHistoryItem[];
-        };
-        nextWinners = Array.isArray(hData.winners) ? hData.winners : [];
-        setLiveHistory(Array.isArray(hData.history) ? hData.history : []);
+      if (hRes.ok && hParsed.isJson && hParsed.data) {
+        nextWinners = Array.isArray(hParsed.data.winners) ? hParsed.data.winners : [];
+        setLiveHistory(Array.isArray(hParsed.data.history) ? hParsed.data.history : []);
       }
 
       if (dsData && Array.isArray(dsData.winners) && dsData.winners.length > 0) {
@@ -310,9 +317,10 @@ export default function App() {
 
       if (dsData && Array.isArray(dsData.prizes) && dsData.prizes.length > 0) {
         setLivePrizes(reconcilePrizesWithWinners(normalizePrizes(dsData.prizes), nextWinners));
-      } else if (prRes.ok) {
-        const prData = (await prRes.json()) as { prizes?: Prize[] };
-        setLivePrizes(reconcilePrizesWithWinners(normalizePrizes(prData.prizes || []), nextWinners));
+      } else if (prRes.ok && prParsed.isJson && prParsed.data) {
+        setLivePrizes(
+          reconcilePrizesWithWinners(normalizePrizes(prParsed.data.prizes || []), nextWinners)
+        );
       }
 
       const serverTotal =
@@ -351,17 +359,14 @@ export default function App() {
         serverHealthy: hasServerStatus && !effectiveError,
       });
 
-      if (sRes.ok) {
-        const sData = (await sRes.json()) as { settings?: EventSettings };
-        if (sData.settings) {
-          setLiveSettings({
-            ...sData.settings,
-            registrationClosed:
-              typeof dsData?.registrationClosed === 'boolean'
-                ? dsData.registrationClosed
-                : sData.settings.registrationClosed,
-          });
-        }
+      if (sRes.ok && sParsed.isJson && sParsed.data?.settings) {
+        setLiveSettings({
+          ...sParsed.data.settings,
+          registrationClosed:
+            typeof dsData?.registrationClosed === 'boolean'
+              ? dsData.registrationClosed
+              : sParsed.data.settings.registrationClosed,
+        });
       }
     } catch {
       setLiveConnectionError('참가자 명단 서버와 연결할 수 없습니다.');
@@ -379,9 +384,11 @@ export default function App() {
       let initialMode: OperationMode = 'simulation';
       try {
         const cfgRes = await adminFetch('/api/config/public');
-        if (cfgRes.ok) {
-          const cfg = (await cfgRes.json()) as { appsScriptSecretConfigured?: boolean };
-          initialMode = cfg.appsScriptSecretConfigured ? 'live' : 'simulation';
+        const cfgParsed = await readSafeJsonResponse<{ appsScriptSecretConfigured?: boolean }>(
+          cfgRes
+        );
+        if (cfgRes.ok && cfgParsed.isJson && cfgParsed.data) {
+          initialMode = cfgParsed.data.appsScriptSecretConfigured ? 'live' : 'simulation';
         }
       } catch {
         initialMode = 'simulation';
@@ -394,9 +401,9 @@ export default function App() {
       } else {
         void adminFetch('/api/admin/status')
           .then(async (statusRes) => {
-            if (statusRes.ok && !cancelled) {
-              const cap = (await statusRes.json()) as SystemCapabilities;
-              setCapabilities(cap);
+            const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
+            if (statusRes.ok && !cancelled && capParsed.isJson && capParsed.data) {
+              setCapabilities(capParsed.data);
             }
           })
           .catch(() => {});
@@ -421,6 +428,10 @@ export default function App() {
       setAdminSessionToken(sessionToken);
     }
     const verified = await checkAuthStatus();
+    if (!verified.reachable) {
+      setAdminSessionToken(null);
+      throw new Error('관리자 인증 서버에 연결할 수 없습니다.');
+    }
     if (!verified.authenticated) {
       setAdminSessionToken(null);
       throw new Error('서버 세션 인증 확인에 실패했습니다. 다시 로그인해 주세요.');
@@ -476,9 +487,9 @@ export default function App() {
         syncToAppsScript: true,
       }),
     });
-    if (res.ok) {
-      const data = (await res.json()) as { settings?: EventSettings };
-      if (data.settings) setLiveSettings(data.settings);
+    const parsed = await readSafeJsonResponse<{ settings?: EventSettings }>(res);
+    if (res.ok && parsed.isJson && parsed.data?.settings) {
+      setLiveSettings(parsed.data.settings);
     }
   };
 
@@ -545,25 +556,26 @@ export default function App() {
           }),
         });
 
-        const data = (await res.json()) as {
+        const parsed = await readSafeJsonResponse<{
           success?: boolean;
           message?: string;
           winnerRecord?: WinnerRecord;
-        };
+        }>(res);
 
-        if (!res.ok || !data.success || !data.winnerRecord) {
+        const winnerRecord = parsed.data?.winnerRecord;
+        if (!res.ok || !parsed.isJson || !parsed.data?.success || !winnerRecord) {
           return {
             ok: false,
             message:
-              data.message ||
+              (parsed.isJson && parsed.data?.message) ||
               '서버에서 당첨자를 선정 및 저장하지 못해 추첨을 시작하지 않았습니다.',
           };
         }
 
-        persistActiveWinner('live', data.winnerRecord);
+        persistActiveWinner('live', winnerRecord);
         return {
           ok: true,
-          winnerRecord: data.winnerRecord,
+          winnerRecord,
         };
       } catch {
         return {
