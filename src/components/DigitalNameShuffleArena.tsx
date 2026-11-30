@@ -375,6 +375,16 @@ export function DigitalNameShuffleArena({
     };
   }, []);
 
+  const prevModeRef = useRef<OperationMode>(mode);
+  useEffect(() => {
+    if (prevModeRef.current !== mode) {
+      prevModeRef.current = mode;
+      pendingRequestRef.current = null;
+      setDrawError('');
+      resetToReady(false);
+    }
+  }, [mode, resetToReady]);
+
   const startSlotReelShuffle = (
     drawCandidates: Participant[],
     winnerRecord: WinnerRecord
@@ -528,10 +538,10 @@ export function DigitalNameShuffleArena({
     }
   }, [metrics, mode, onExecuteDraw, phase, startingDraw]);
 
-  // Keyboard Space/Enter trigger on READY stage when panel is closed
+  // Keyboard Space/Enter trigger on READY stage when panel and dialogs are closed
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (panelOpen) return;
+      if (panelOpen || document.querySelector('[role="dialog"]')) return;
       if (e.key !== ' ' && e.key !== 'Enter') return;
       const target = e.target as HTMLElement | null;
       if (

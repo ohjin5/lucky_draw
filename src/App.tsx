@@ -71,6 +71,7 @@ export default function App() {
 
   const [mode, setMode] = useState<OperationMode>('simulation');
   const [modeInitialized, setModeInitialized] = useState(false);
+  const [showLiveConfirmModal, setShowLiveConfirmModal] = useState(false);
   const [capabilities, setCapabilities] = useState<SystemCapabilities>({
     appsScriptUrlConfigured: true,
     appsScriptSecretConfigured: false,
@@ -117,7 +118,20 @@ export default function App() {
   const [simHistory, setSimHistory] = useState<DrawHistoryItem[]>([]);
   const [simSettings, setSimSettings] = useState<EventSettings>(() => ({ ...DEFAULT_SETTINGS }));
 
-  // Persist confirmed live winner reveal across browser refreshes until [다음 추첨] is clicked
+  // Ignore any legacy persisted operation mode in localStorage/sessionStorage on startup
+  useEffect(() => {
+    try {
+      const legacyKeys = ['operationMode', 'luckyDrawMode', 'festa_operation_mode'];
+      for (const key of legacyKeys) {
+        window.localStorage.removeItem(key);
+        window.sessionStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Persist confirmed live winner reveal only during active live session
   const [restoredWinner, setRestoredWinner] = useState<WinnerRecord | null>(() => {
     try {
       const raw = window.sessionStorage.getItem('festa_active_winner_reveal');
@@ -376,43 +390,24 @@ export default function App() {
     }
   }, [authState.authenticated]);
 
-  // Initial mode detection on first login
+  // Always initialize in 'simulation' mode on first load, refresh, and re-login
   useEffect(() => {
     if (!authState.authenticated || modeInitialized) return;
     let cancelled = false;
-    (async () => {
-      let initialMode: OperationMode = 'simulation';
-      try {
-        const cfgRes = await adminFetch('/api/config/public');
-        const cfgParsed = await readSafeJsonResponse<{ appsScriptSecretConfigured?: boolean }>(
-          cfgRes
-        );
-        if (cfgRes.ok && cfgParsed.isJson && cfgParsed.data) {
-          initialMode = cfgParsed.data.appsScriptSecretConfigured ? 'live' : 'simulation';
+    setMode('simulation');
+    setModeInitialized(true);
+    void adminFetch('/api/admin/status')
+      .then(async (statusRes) => {
+        const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
+        if (statusRes.ok && !cancelled && capParsed.isJson && capParsed.data) {
+          setCapabilities(capParsed.data);
         }
-      } catch {
-        initialMode = 'simulation';
-      }
-      if (cancelled) return;
-      setMode(initialMode);
-      setModeInitialized(true);
-      if (initialMode === 'live') {
-        void loadLiveData();
-      } else {
-        void adminFetch('/api/admin/status')
-          .then(async (statusRes) => {
-            const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
-            if (statusRes.ok && !cancelled && capParsed.isJson && capParsed.data) {
-              setCapabilities(capParsed.data);
-            }
-          })
-          .catch(() => {});
-      }
-    })();
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [authState.authenticated, modeInitialized, loadLiveData]);
+  }, [authState.authenticated, modeInitialized]);
 
   const handleOpenAdminFromRegister = () => {
     if (authState.authenticated) {
@@ -449,20 +444,52 @@ export default function App() {
     } finally {
       setAdminSessionToken(null);
       setLiveConnectionError('');
+      clearPersistedWinner();
+      setShowLiveConfirmModal(false);
+      setMode('simulation');
+      setModeInitialized(false);
       setAuthState((s) => ({ ...s, authenticated: false }));
       navigate('register');
     }
   };
 
   const handleModeChange = (nextMode: OperationMode) => {
-    clearPersistedWinner();
-    setMode(nextMode);
-    setModeInitialized(true);
+    if (nextMode === mode) return;
     if (nextMode === 'live') {
-      setLiveConnectionError('');
-      void loadLiveData();
+      setShowLiveConfirmModal(true);
+      return;
     }
+    setShowLiveConfirmModal(false);
+    clearPersistedWinner();
+    setLiveConnectionError('');
+    setMode('simulation');
+    setModeInitialized(true);
   };
+
+  const handleConfirmLiveMode = useCallback(() => {
+    setShowLiveConfirmModal(false);
+    clearPersistedWinner();
+    setLiveConnectionError('');
+    setMode('live');
+    setModeInitialized(true);
+    void loadLiveData();
+  }, [clearPersistedWinner, loadLiveData]);
+
+  const handleCancelLiveMode = useCallback(() => {
+    setShowLiveConfirmModal(false);
+  }, []);
+
+  useEffect(() => {
+    if (!showLiveConfirmModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCancelLiveMode();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showLiveConfirmModal, handleCancelLiveMode]);
 
   const handleRefreshData = async () => {
     if (mode === 'live') {
@@ -726,6 +753,8 @@ export default function App() {
             loadingData={mode === 'simulation' ? false : loadingLiveData}
             dataConnectionError={activeConnectionError}
             initialTab={adminTab}
+            simParticipantCount={simParticipantCount}
+            onSimSetCount={handleSetSimulationCount}
             onRefreshData={handleRefreshData}
             onSimToggleExclude={handleSimToggleExclude}
             onSimAddPrize={handleSimAddPrize}
@@ -769,6 +798,43 @@ export default function App() {
         <Suspense fallback={null}>
           <QrCodeModal open={showQrModal} onClose={() => setShowQrModal(false)} />
         </Suspense>
+      )}
+
+      {showLiveConfirmModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="live-mode-confirm-title"
+          data-testid="live-mode-confirm-modal"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#020A18]/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#39A5FF]/40 bg-[#0A1E40] p-6 text-white shadow-[0_24px_60px_rgba(2,10,26,0.9)]">
+            <h2 id="live-mode-confirm-title" className="text-base font-bold text-white">
+              실제 운영 모드 전환 확인
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-[#E0F2FF]">
+              실제 운영 모드로 전환하시겠습니까? 실제 추첨 결과는 Google Sheets에 저장됩니다.
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                data-testid="cancel-live-mode-button"
+                onClick={handleCancelLiveMode}
+                className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-live-mode-button"
+                onClick={handleConfirmLiveMode}
+                className="min-h-[40px] rounded-xl bg-[#246BFD] px-5 py-2 text-xs font-bold text-white shadow-[0_8px_20px_-6px_rgba(36,107,253,0.9)] transition-colors hover:bg-[#39A5FF]"
+              >
+                확인
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

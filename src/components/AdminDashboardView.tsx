@@ -48,6 +48,8 @@ interface AdminDashboardViewProps {
   loadingData: boolean;
   dataConnectionError?: string;
   initialTab?: AdminTab;
+  simParticipantCount?: number;
+  onSimSetCount?: (count: number) => void;
   onRefreshData: () => Promise<void>;
   onSimToggleExclude?: (participantId: string) => void;
   onSimAddPrize?: (input: {
@@ -80,6 +82,8 @@ export function AdminDashboardView({
   loadingData,
   dataConnectionError,
   initialTab = 'participants',
+  simParticipantCount = 30,
+  onSimSetCount,
   onRefreshData,
   onSimToggleExclude,
   onSimAddPrize,
@@ -97,6 +101,11 @@ export function AdminDashboardView({
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [actionMsg, setActionMsg] = useState('');
   const [actionError, setActionError] = useState('');
+  const [customSimInput, setCustomSimInput] = useState(String(simParticipantCount));
+
+  useEffect(() => {
+    setCustomSimInput(String(simParticipantCount));
+  }, [simParticipantCount]);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -457,6 +466,7 @@ export function AdminDashboardView({
               <div className="inline-flex rounded-xl bg-[#06152E] p-1">
                 <button
                   type="button"
+                  data-testid="admin-mode-switch-live"
                   onClick={() => onChangeMode('live')}
                   className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'live' ? 'bg-[#246BFD] text-white' : 'text-[#B7E5FF]/70 hover:text-white'
@@ -466,6 +476,7 @@ export function AdminDashboardView({
                 </button>
                 <button
                   type="button"
+                  data-testid="admin-mode-switch-simulation"
                   onClick={() => onChangeMode('simulation')}
                   className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     mode === 'simulation' ? 'bg-[#246BFD] text-white' : 'text-[#B7E5FF]/70 hover:text-white'
@@ -982,12 +993,102 @@ export function AdminDashboardView({
             </form>
 
             <div className="glass-subtle flex flex-col justify-between space-y-4 rounded-2xl p-6">
-              <div>
-                <h3 className="text-base font-bold text-white">시뮬레이션 데이터 관리</h3>
-                <p className="mt-2 text-xs leading-relaxed text-[#B7E5FF]/80">
-                  리허설(시뮬레이션) 모드에서 발생한 테스트 당첨 기록과 데모 참가자 데이터를 초기 상태로 되돌립니다. 실제 Google Sheets 데이터에는 영향을 주지 않습니다.
-                </p>
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-white">시뮬레이션 데이터 관리</h3>
+                    {mode === 'simulation' && (
+                      <span className="font-mono-num text-xs font-semibold text-[#39A5FF]">
+                        현재 {simParticipantCount}명
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-[#B7E5FF]/80">
+                    리허설(시뮬레이션) 모드에서 발생한 테스트 당첨 기록과 데모 참가자 데이터를 브라우저 메모리에서만 관리합니다. 실제 Google Sheets 데이터에는 영향을 주지 않습니다.
+                  </p>
+                </div>
+
+                {mode === 'simulation' && onSimSetCount && (
+                  <div className="space-y-2.5 rounded-xl border border-[#39A5FF]/20 bg-[#06152E]/70 p-4">
+                    <div className="text-xs font-semibold text-[#B7E5FF]">테스트 참가자 수 설정</div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[2, 10, 30, 100].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            onSimSetCount(preset);
+                            showNotice(`시뮬레이션 참가자 ${preset}명을 즉시 생성했습니다.`);
+                          }}
+                          className={`min-h-[38px] rounded-xl border text-xs font-semibold transition-colors ${
+                            simParticipantCount === preset
+                              ? 'border-[#39A5FF] bg-[#246BFD] text-white'
+                              : 'border-[#39A5FF]/25 bg-[#0A2345] text-[#B7E5FF] hover:border-[#39A5FF]'
+                          }`}
+                        >
+                          {preset}명
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        aria-label="시뮬레이션 테스트 참가자 수 직접 입력"
+                        value={customSimInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomSimInput(val);
+                          const parsed = Number(val);
+                          if (
+                            val.trim() !== '' &&
+                            Number.isFinite(parsed) &&
+                            parsed >= 1 &&
+                            parsed <= 500
+                          ) {
+                            const nextCount = Math.floor(parsed);
+                            if (nextCount !== simParticipantCount) {
+                              onSimSetCount(nextCount);
+                            }
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const parsed = Number(customSimInput);
+                            if (!Number.isFinite(parsed) || parsed < 1 || parsed > 500) {
+                              showErr('1명 이상 500명 이하로 입력해 주세요.');
+                              return;
+                            }
+                            const nextCount = Math.floor(parsed);
+                            onSimSetCount(nextCount);
+                            showNotice(`시뮬레이션 참가자 ${nextCount}명을 생성했습니다.`);
+                          }
+                        }}
+                        className="min-h-[40px] w-full rounded-xl border border-[#39A5FF]/25 bg-[#0A2345] px-3 text-xs text-white focus:border-[#39A5FF] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parsed = Number(customSimInput);
+                          if (!Number.isFinite(parsed) || parsed < 1 || parsed > 500) {
+                            showErr('1명 이상 500명 이하로 입력해 주세요.');
+                            return;
+                          }
+                          const nextCount = Math.floor(parsed);
+                          onSimSetCount(nextCount);
+                          showNotice(`시뮬레이션 참가자 ${nextCount}명을 생성했습니다.`);
+                        }}
+                        className="min-h-[40px] shrink-0 rounded-xl border border-[#39A5FF]/35 bg-[#246BFD]/30 px-4 text-xs font-semibold text-white hover:bg-[#246BFD]/50"
+                      >
+                        적용
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+
               <button
                 type="button"
                 onClick={() => void handleResetSimulation()}
