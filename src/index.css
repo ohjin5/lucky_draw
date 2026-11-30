@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    --font-display: "Outfit", "Pretendard", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #0b2450;
+    color: #ffffff;
+    overflow-x: hidden;
+    word-break: keep-all;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.festival-bg {
+  background:
+    radial-gradient(ellipse 74% 56% at 50% 42%, rgba(36, 107, 253, 0.42), transparent 68%),
+    radial-gradient(ellipse 68% 48% at 50% -8%, rgba(57, 165, 255, 0.34), transparent 72%),
+    radial-gradient(ellipse 62% 48% at 86% 90%, rgba(57, 165, 255, 0.22), transparent 66%),
+    linear-gradient(160deg, #0b2450 0%, #123e80 48%, #0d2b5e 100%);
+}
+
+.glass-panel {
+  background: linear-gradient(180deg, rgba(20, 68, 138, 0.88) 0%, rgba(12, 42, 94, 0.92) 100%);
+  border: 1px solid rgba(183, 229, 255, 0.28);
+  box-shadow:
+    0 24px 64px -16px rgba(5, 19, 48, 0.65),
+    inset 0 1px 0 rgba(183, 229, 255, 0.22);
+}
+
+.glass-subtle {
+  background: rgba(18, 62, 128, 0.56);
+  border: 1px solid rgba(57, 165, 255, 0.24);
+}
+
+@keyframes ambient-light-drift {
+  0%,
+  100% {
+    transform: translate3d(-4%, -2%, 0) scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(4%, 2%, 0) scale(1.06);
+    opacity: 0.85;
+  }
+}
+
+.animate-light-drift {
+  animation: ambient-light-drift 11s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
