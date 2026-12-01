@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AmbientParticles } from './components/AmbientParticles';
 import type { AdminTab } from './components/AdminDashboardView';
 import { RegistrationView } from './components/RegistrationView';
@@ -17,6 +17,14 @@ const DigitalNameShuffleArena = lazy(() =>
 const QrCodeModal = lazy(() =>
   import('./components/QrCodeModal').then((m) => ({ default: m.QrCodeModal }))
 );
+const DevHashGeneratorView =
+  import.meta.env.DEV && __IS_DEV_SERVER__
+    ? lazy(() =>
+        import('./components/DevHashGeneratorView').then((m) => ({
+          default: m.DevHashGeneratorView,
+        }))
+      )
+    : null;
 import { adminFetch, readSafeJsonResponse, setAdminSessionToken } from './utils/adminApi';
 import { DEFAULT_SETTINGS } from './utils/defaults';
 import {
@@ -47,6 +55,10 @@ function resolvePathToView(pathname: string): AppViewMode {
   return 'register';
 }
 
+function isDevHashPathname(pathname: string): boolean {
+  return import.meta.env.DEV && __IS_DEV_SERVER__ && pathname.startsWith('/dev/hash');
+}
+
 export interface DrawExecutionResult {
   ok: boolean;
   message?: string;
@@ -68,6 +80,9 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [pendingTargetView, setPendingTargetView] = useState<AppViewMode>('draw');
   const [showQrModal, setShowQrModal] = useState(false);
+  const [showDevHashTool, setShowDevHashTool] = useState<boolean>(() =>
+    isDevHashPathname(window.location.pathname)
+  );
 
   const [mode, setMode] = useState<OperationMode>('simulation');
   const [modeInitialized, setModeInitialized] = useState(false);
@@ -117,6 +132,27 @@ export default function App() {
   const [simWinners, setSimWinners] = useState<WinnerRecord[]>([]);
   const [simHistory, setSimHistory] = useState<DrawHistoryItem[]>([]);
   const [simSettings, setSimSettings] = useState<EventSettings>(() => ({ ...DEFAULT_SETTINGS }));
+  const simStateRef = useRef<{
+    participants: Participant[];
+    prizes: Prize[];
+    winners: WinnerRecord[];
+    history: DrawHistoryItem[];
+    allowDuplicateWinners: boolean;
+  }>({
+    participants: simParticipants,
+    prizes: simPrizes,
+    winners: simWinners,
+    history: simHistory,
+    allowDuplicateWinners: simSettings.allowDuplicateWinners,
+  });
+  simStateRef.current = {
+    participants: simParticipants,
+    prizes: simPrizes,
+    winners: simWinners,
+    history: simHistory,
+    allowDuplicateWinners: simSettings.allowDuplicateWinners,
+  };
+  const liveAbsentExcludedIdsRef = useRef<Set<string>>(new Set());
 
   // Ignore any legacy persisted operation mode in localStorage/sessionStorage on startup
   useEffect(() => {
@@ -178,10 +214,31 @@ export default function App() {
 
   useEffect(() => {
     const onPop = () => {
+      if (import.meta.env.DEV && __IS_DEV_SERVER__) {
+        setShowDevHashTool(isDevHashPathname(window.location.pathname));
+      }
       setRequestedView(resolvePathToView(window.location.pathname));
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const handleOpenDevHashTool = useCallback(() => {
+    if (!import.meta.env.DEV || !__IS_DEV_SERVER__) return;
+    setShowAuthModal(false);
+    if (!window.location.pathname.startsWith('/dev/hash')) {
+      window.history.pushState({}, '', '/dev/hash');
+    }
+    setShowDevHashTool(true);
+  }, []);
+
+  const handleCloseDevHashTool = useCallback(() => {
+    if (!import.meta.env.DEV || !__IS_DEV_SERVER__) return;
+    setShowDevHashTool(false);
+    if (window.location.pathname.startsWith('/dev/hash')) {
+      window.history.pushState({}, '', '/');
+    }
+    setRequestedView('register');
   }, []);
 
   const checkAuthStatus = useCallback(async (): Promise<
@@ -443,6 +500,7 @@ export default function App() {
       });
     } finally {
       setAdminSessionToken(null);
+      liveAbsentExcludedIdsRef.current.clear();
       setLiveConnectionError('');
       clearPersistedWinner();
       setShowLiveConfirmModal(false);
@@ -523,35 +581,55 @@ export default function App() {
   // Simulation-only browser actions (zero network calls)
   const handleSetSimulationCount = useCallback((count: number) => {
     const safeCount = Math.max(1, Math.min(500, Math.floor(count) || 30));
+    const nextParticipants = generateSimulationParticipants(safeCount);
+    const nextPrizes = createDefaultSimulationPrizes();
     setSimParticipantCount(safeCount);
-    setSimParticipants(generateSimulationParticipants(safeCount));
-    setSimPrizes(createDefaultSimulationPrizes());
+    setSimParticipants(nextParticipants);
+    setSimPrizes(nextPrizes);
     setSimWinners([]);
     setSimHistory([]);
+    simStateRef.current = {
+      ...simStateRef.current,
+      participants: nextParticipants,
+      prizes: nextPrizes,
+      winners: [],
+      history: [],
+    };
   }, []);
 
   const handleResetSimulation = useCallback(() => {
-    setSimParticipants(generateSimulationParticipants(simParticipantCount));
-    setSimPrizes(createDefaultSimulationPrizes());
+    const nextParticipants = generateSimulationParticipants(simParticipantCount);
+    const nextPrizes = createDefaultSimulationPrizes();
+    setSimParticipants(nextParticipants);
+    setSimPrizes(nextPrizes);
     setSimWinners([]);
     setSimHistory([]);
+    simStateRef.current = {
+      ...simStateRef.current,
+      participants: nextParticipants,
+      prizes: nextPrizes,
+      winners: [],
+      history: [],
+    };
   }, [simParticipantCount]);
 
   const handleExecuteDraw = useCallback(
     async (
       prizeId: string,
       requestId: string,
-      selectedPrize: Prize | null
+      selectedPrize: Prize | null,
+      extraExcludedIds?: string[]
     ): Promise<DrawExecutionResult> => {
       if (mode === 'simulation') {
+        const snap = simStateRef.current;
         const result = executeBrowserSimulationDraw({
           requestId,
           prizeId,
-          participants: simParticipants,
-          prizes: simPrizes,
-          winners: simWinners,
-          history: simHistory,
-          allowDuplicateWinners: simSettings.allowDuplicateWinners,
+          participants: snap.participants,
+          prizes: snap.prizes,
+          winners: snap.winners,
+          history: snap.history,
+          allowDuplicateWinners: snap.allowDuplicateWinners,
         });
         if (!result.ok || !result.winnerRecord) {
           return {
@@ -559,6 +637,12 @@ export default function App() {
             message: result.message || '시뮬레이션 추첨 실행에 실패했습니다.',
           };
         }
+        simStateRef.current = {
+          ...snap,
+          prizes: result.nextPrizes,
+          winners: result.nextWinners,
+          history: result.nextHistory,
+        };
         setSimPrizes(result.nextPrizes);
         setSimWinners(result.nextWinners);
         setSimHistory(result.nextHistory);
@@ -571,6 +655,12 @@ export default function App() {
 
       // Live mode: POST to server -> Google Apps Script
       try {
+        const combinedExcludedIds = Array.from(
+          new Set([
+            ...Array.from(liveAbsentExcludedIdsRef.current),
+            ...(extraExcludedIds || []),
+          ])
+        );
         const res = await adminFetch('/api/admin/draw/execute', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -580,6 +670,7 @@ export default function App() {
             prizeRank: selectedPrize?.rank,
             prizeName: selectedPrize?.name,
             mode: 'live',
+            excludedIds: combinedExcludedIds,
           }),
         });
 
@@ -611,7 +702,100 @@ export default function App() {
         };
       }
     },
-    [mode, simParticipants, simPrizes, simWinners, simHistory, simSettings.allowDuplicateWinners]
+    [mode, persistActiveWinner]
+  );
+
+  const handleInvalidateWinner = useCallback(
+    async (
+      roundId: string,
+      reason: string,
+      options?: { participantId?: string; markAbsent?: boolean; skipRefresh?: boolean }
+    ): Promise<{ ok: boolean; message?: string }> => {
+      if (mode === 'simulation') {
+        const snap = simStateRef.current;
+        const target = snap.winners.find((w) => w.roundId === roundId);
+        if (!target) {
+          return { ok: false, message: '무효화할 테스트 당첨 기록을 찾을 수 없습니다.' };
+        }
+        const absentId = options?.markAbsent
+          ? options.participantId || target.participantId
+          : '';
+        const nextParticipants = absentId
+          ? snap.participants.map((p) => (p.id === absentId ? { ...p, excluded: true } : p))
+          : snap.participants;
+
+        if (target.status !== 'INVALIDATED') {
+          const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          const nextWinners = snap.winners.map((w) =>
+            w.roundId === roundId
+              ? { ...w, status: 'INVALIDATED' as const, invalidatedAt: now, invalidateReason: reason }
+              : w
+          );
+          const nextHistory = snap.history.map((h) =>
+            h.roundId === roundId
+              ? { ...h, result: 'INVALIDATED' as const, invalidated: true, processedAt: now }
+              : h
+          );
+          const nextPrizes = reconcilePrizesWithWinners(snap.prizes, nextWinners);
+          simStateRef.current = {
+            ...snap,
+            participants: nextParticipants,
+            winners: nextWinners,
+            history: nextHistory,
+            prizes: nextPrizes,
+          };
+          setSimParticipants(nextParticipants);
+          setSimWinners(nextWinners);
+          setSimHistory(nextHistory);
+          setSimPrizes(nextPrizes);
+        } else if (absentId) {
+          simStateRef.current = {
+            ...snap,
+            participants: nextParticipants,
+          };
+          setSimParticipants(nextParticipants);
+        }
+        return { ok: true };
+      }
+
+      // Live mode: save invalidation to Google Apps Script before allowing redraw
+      try {
+        const res = await adminFetch('/api/admin/draw/invalidate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roundId,
+            reason,
+            mode: 'live',
+            participantId: options?.participantId,
+            markAbsent: options?.markAbsent === true,
+          }),
+        });
+        const parsed = await readSafeJsonResponse<{ success?: boolean; message?: string }>(res);
+        if (!res.ok || !parsed.isJson || !parsed.data?.success) {
+          return {
+            ok: false,
+            message:
+              (parsed.isJson && parsed.data?.message) ||
+              'Google Sheets 당첨 무효화 저장에 실패하여 재추첨할 수 없습니다.',
+          };
+        }
+        if (options?.markAbsent && options?.participantId) {
+          liveAbsentExcludedIdsRef.current.add(options.participantId);
+        }
+        clearPersistedWinner();
+        if (!options?.skipRefresh) {
+          await loadLiveData();
+        }
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          message: '당첨 무효화 요청 중 서버와 통신할 수 없습니다.',
+        };
+      }
+    },
+    [mode, clearPersistedWinner, loadLiveData]
   );
 
   // Simulation mutations for AdminDashboardView
@@ -691,9 +875,15 @@ export default function App() {
     <div className="festival-bg relative min-h-screen text-white">
       <AmbientParticles />
 
-      {effectiveView === 'register' && (
-        <RegistrationView onOpenAdmin={handleOpenAdminFromRegister} />
-      )}
+      {import.meta.env.DEV && __IS_DEV_SERVER__ && DevHashGeneratorView && showDevHashTool ? (
+        <Suspense fallback={null}>
+          <DevHashGeneratorView onBack={handleCloseDevHashTool} />
+        </Suspense>
+      ) : (
+        <>
+          {effectiveView === 'register' && (
+            <RegistrationView onOpenAdmin={handleOpenAdminFromRegister} />
+          )}
 
       {effectiveView === 'draw' && (
         <Suspense fallback={null}>
@@ -721,6 +911,7 @@ export default function App() {
             onSetSimulationCount={handleSetSimulationCount}
             onResetSimulation={handleResetSimulation}
             onExecuteDraw={handleExecuteDraw}
+            onInvalidateWinner={handleInvalidateWinner}
             onRefreshData={handleRefreshData}
             onDrawCompleted={handleRefreshData}
             onToggleRegistrationClosed={handleToggleRegistrationClosed}
@@ -783,6 +974,9 @@ export default function App() {
             }}
             onSuccess={handleAuthSuccess}
             onRefreshAuth={checkAuthStatus}
+            onOpenDevHashTool={
+              import.meta.env.DEV && __IS_DEV_SERVER__ ? handleOpenDevHashTool : undefined
+            }
             onSwitchToLogin={() =>
               setAuthState((prev) => ({
                 ...prev,
@@ -835,6 +1029,8 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

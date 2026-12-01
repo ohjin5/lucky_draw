@@ -8,6 +8,8 @@ import type {
   Prize,
   PrizeStatus,
   WinnerRecord,
+  WinnerSlotCount,
+  WinnerSlotState,
 } from '../types/luckyDraw.ts';
 
 export interface RegistrationValidationResult {
@@ -312,6 +314,7 @@ export function computeDrawMetrics(params: {
   authenticated?: boolean;
   serverHealthy?: boolean;
   mode?: OperationMode;
+  batchCount?: WinnerSlotCount;
   serverTotalParticipants?: number | null;
   serverAvailableCount?: number | null;
   serverActiveWinners?: number | null;
@@ -372,6 +375,7 @@ export function computeDrawMetrics(params: {
   const isServerHealthy = params.serverHealthy !== false && !params.dataConnectionError;
   const isNotLoading = !params.loadingData;
   const isNotBusy = !params.startingDraw;
+  const batchCount = clampWinnerSlotCount(params.batchCount ?? 1);
 
   let disabledReason = '';
   if (!isAuthenticated) {
@@ -391,11 +395,15 @@ export function computeDrawMetrics(params: {
         : '선택한 경품이 활성 상태가 아닙니다.';
   } else if (prizeRemainingCount < 1) {
     disabledReason = '당첨 인원이 모두 채워졌습니다.';
+  } else if (prizeRemainingCount < batchCount) {
+    disabledReason = `남은 경품 수량(${prizeRemainingCount}명)이 추첨 인원(${batchCount}명)보다 적습니다.`;
   } else if (eligibleCount < 1) {
     disabledReason =
       params.mode === 'simulation'
         ? '추첨 가능한 참가자가 없습니다. 테스트 초기화를 눌러 주세요.'
         : '추첨 가능한 참가자가 없습니다.';
+  } else if (!params.allowDuplicateWinners && eligibleCount < batchCount) {
+    disabledReason = `추첨 가능 인원(${eligibleCount}명)이 설정된 추첨 인원(${batchCount}명)보다 적습니다.`;
   }
 
   const canStartDraw = disabledReason === '';
@@ -1019,3 +1027,44 @@ export function formatWinnersCsv(winners: WinnerRecord[]): string {
 
   return '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 }
+
+export function clampWinnerSlotCount(count: number): WinnerSlotCount {
+  const n = Math.floor(Number.isFinite(count) ? count : 1);
+  if (n <= 1) return 1;
+  if (n === 2) return 2;
+  if (n === 3) return 3;
+  if (n === 4) return 4;
+  return 5;
+}
+
+export function createEmptyWinnerSlots(count: WinnerSlotCount): WinnerSlotState[] {
+  const safeCount = clampWinnerSlotCount(count);
+  return Array.from({ length: safeCount }, (_, slotIndex) => ({
+    slotIndex,
+    status: 'EMPTY' as const,
+    winner: null,
+  }));
+}
+
+export function hasConfirmedWinnerSlots(slots: WinnerSlotState[]): boolean {
+  return slots.some((s) => s.status === 'CONFIRMED' && Boolean(s.winner));
+}
+
+export function areAllWinnerSlotsConfirmed(slots: WinnerSlotState[]): boolean {
+  return slots.length > 0 && slots.every((s) => s.status === 'CONFIRMED' && Boolean(s.winner));
+}
+
+export function canChangeWinnerSlotCount(phase: DrawPhase, slots: WinnerSlotState[]): boolean {
+  const isShuffling =
+    phase === 'ACTIVATION' ||
+    phase === 'SHUFFLE' ||
+    phase === 'DECELERATION' ||
+    slots.some((s) => s.status === 'SHUFFLING');
+  if (isShuffling) return false;
+  return !hasConfirmedWinnerSlots(slots);
+}
+
+export function formatSlotNumber(slotIndex: number): string {
+  return String(slotIndex + 1).padStart(2, '0');
+}
+

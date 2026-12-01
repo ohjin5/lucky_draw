@@ -18,6 +18,7 @@ var SHEET_NAMES = {
   HISTORY: '추첨 이력',
   PRIZES: '경품 목록',
   SETTINGS: '행사 설정',
+  ABSENT_EXCLUDED: '불참 제외',
 };
 
 function getApiSecret_() {
@@ -122,7 +123,7 @@ function handleDraw_(body) {
     var prizeName = String(body.prizeName || '').trim();
     var allowDuplicates = body.allowDuplicates === true;
     var excludedIds = Array.isArray(body.excludedIds) ? body.excludedIds : [];
-    var excludedMap = {};
+    var excludedMap = readAbsentExcludedMap_();
     for (var e = 0; e < excludedIds.length; e++) excludedMap[String(excludedIds[e])] = true;
 
     if (!requestId || !prizeName) {
@@ -268,12 +269,41 @@ function handleDrawHistory_() {
   return jsonResponse_({ success: true, winners: winners, history: history });
 }
 
+function readAbsentExcludedMap_() {
+  var map = {};
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_NAMES.ABSENT_EXCLUDED);
+  if (!sheet) return map;
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var pid = String(rows[i][0] || '').trim();
+    if (pid) map[pid] = true;
+  }
+  return map;
+}
+
+function recordAbsentExcluded_(participantId, roundId, reason) {
+  var pid = String(participantId || '').trim();
+  if (!pid) return;
+  var sheet = getOrCreateSheet_(SHEET_NAMES.ABSENT_EXCLUDED, [
+    '참가자 ID', '취소 회차 ID', '사유', '처리 시각'
+  ]);
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === pid) return;
+  }
+  var nowStr = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss');
+  sheet.appendRow([pid, String(roundId || ''), String(reason || '현장 불참'), nowStr]);
+}
+
 function handleInvalidateWinner_(body) {
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     var roundId = String(body.roundId || '').trim();
     var reason = String(body.reason || '관리자 무효 처리').trim();
+    var participantId = String(body.participantId || '').trim();
+    var markAbsent = body.markAbsent === true;
     var winnersSheet = getOrCreateSheet_(SHEET_NAMES.WINNERS, []);
     var historySheet = getOrCreateSheet_(SHEET_NAMES.HISTORY, []);
     var nowStr = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss');
@@ -283,6 +313,9 @@ function handleInvalidateWinner_(body) {
     for (var i = 1; i < wRows.length; i++) {
       if (String(wRows[i][0]) === roundId) {
         winnersSheet.getRange(i + 1, 11, 1, 2).setValues([['INVALIDATED', reason]]);
+        if (!participantId) {
+          participantId = String(wRows[i][5] || '').trim();
+        }
         updated = true;
         break;
       }
@@ -294,6 +327,10 @@ function handleInvalidateWinner_(body) {
         historySheet.getRange(j + 1, 8, 1, 3).setValues([['INVALIDATED', true, nowStr]]);
         break;
       }
+    }
+
+    if (updated && markAbsent && participantId) {
+      recordAbsentExcluded_(participantId, roundId, reason);
     }
 
     return jsonResponse_({

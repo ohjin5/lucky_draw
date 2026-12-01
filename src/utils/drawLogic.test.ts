@@ -1,16 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  areAllWinnerSlotsConfirmed,
   buildSingleCardShufflePlan,
   buildSlotReelPlan,
+  canChangeWinnerSlotCount,
+  clampWinnerSlotCount,
   computeDrawMetrics,
   computeSingleCardTimeline,
   computeSlotReelState,
   createDefaultSimulationPrizes,
+  createEmptyWinnerSlots,
   executeBrowserSimulationDraw,
+  formatSlotNumber,
   formatWinnersCsv,
   generateSimulationParticipants,
   getEligibleCandidates,
+  hasConfirmedWinnerSlots,
   normalizeParticipants,
   normalizePrizes,
   reconcilePrizesWithWinners,
@@ -482,4 +488,191 @@ test('computeSlotReelState progresses monotonically through all 5 phases across 
     }
   }
 });
+
+test('multi-slot helpers create 1..5 slots, lock count changes during/after draws, and format slot numbers', () => {
+  assert.equal(clampWinnerSlotCount(0), 1);
+  assert.equal(clampWinnerSlotCount(3), 3);
+  assert.equal(clampWinnerSlotCount(9), 5);
+  assert.equal(formatSlotNumber(0), '01');
+  assert.equal(formatSlotNumber(4), '05');
+
+  const slots3 = createEmptyWinnerSlots(3);
+  assert.equal(slots3.length, 3);
+  assert.equal(hasConfirmedWinnerSlots(slots3), false);
+  assert.equal(areAllWinnerSlotsConfirmed(slots3), false);
+  assert.equal(canChangeWinnerSlotCount('READY', slots3), true);
+  assert.equal(canChangeWinnerSlotCount('SHUFFLE', slots3), false);
+
+  const partialSlots = slots3.map((s, idx) =>
+    idx === 0
+      ? {
+          slotIndex: 0,
+          status: 'CONFIRMED' as const,
+          winner: {
+            roundId: 'SIM-R001',
+            requestId: 'req-1',
+            prizeId: 'SIM-PRIZE-3',
+            prizeName: '3등 경품',
+            prizeRank: '3등',
+            participantId: 'SIM-001',
+            participantNumber: 1,
+            department: '정보보호팀',
+            name: '김보안',
+            drawnAt: '2026-11-30 10:00:00',
+            status: 'CONFIRMED' as const,
+            source: 'simulation' as const,
+          },
+        }
+      : s
+  );
+  assert.equal(hasConfirmedWinnerSlots(partialSlots), true);
+  assert.equal(areAllWinnerSlotsConfirmed(partialSlots), false);
+  assert.equal(canChangeWinnerSlotCount('READY', partialSlots), false);
+});
+
+test('computeDrawMetrics validates batchCount against remaining prize quantity and eligible pool', () => {
+  const participants = generateSimulationParticipants(4);
+  const prizes = createDefaultSimulationPrizes(); // SIM-PRIZE-3 qty=10, SIM-PRIZE-2 qty=5, SIM-PRIZE-1 qty=1
+
+  const tooManyForPrize = computeDrawMetrics({
+    participants,
+    winners: [],
+    prizes,
+    selectedPrizeId: 'SIM-PRIZE-1', // remaining 1
+    allowDuplicateWinners: false,
+    batchCount: 3,
+    mode: 'simulation',
+  });
+  assert.equal(tooManyForPrize.canStartDraw, false);
+  assert.ok(tooManyForPrize.disabledReason.includes('남은 경품 수량'));
+
+  const tooManyForEligible = computeDrawMetrics({
+    participants, // 4 eligible
+    winners: [],
+    prizes,
+    selectedPrizeId: 'SIM-PRIZE-3', // remaining 10
+    allowDuplicateWinners: false,
+    batchCount: 5,
+    mode: 'simulation',
+  });
+  assert.equal(tooManyForEligible.canStartDraw, false);
+  assert.ok(tooManyForEligible.disabledReason.includes('추첨 가능 인원'));
+
+  const okBatch3 = computeDrawMetrics({
+    participants, // 4 eligible
+    winners: [],
+    prizes,
+    selectedPrizeId: 'SIM-PRIZE-3',
+    allowDuplicateWinners: false,
+    batchCount: 3,
+    mode: 'simulation',
+  });
+  assert.equal(okBatch3.canStartDraw, true);
+});
+
+test('sequential 3-winner simulation draw picks 3 distinct winners and supports single-slot redraw', () => {
+  const participants = generateSimulationParticipants(10);
+  let prizes = createDefaultSimulationPrizes();
+  let winners: WinnerRecord[] = [];
+  let history: ReturnType<typeof executeBrowserSimulationDraw>['nextHistory'] = [];
+
+  for (let i = 0; i < 3; i++) {
+    const res = executeBrowserSimulationDraw({
+      requestId: `seq-${i}`,
+      prizeId: 'SIM-PRIZE-3',
+      participants,
+      prizes,
+      winners,
+      history,
+      allowDuplicateWinners: false,
+    });
+    assert.equal(res.ok, true);
+    assert.ok(res.winnerRecord);
+    prizes = res.nextPrizes;
+    winners = res.nextWinners;
+    history = res.nextHistory;
+  }
+
+  const confirmedIds = winners.filter((w) => w.status === 'CONFIRMED').map((w) => w.participantId);
+  assert.equal(confirmedIds.length, 3);
+  assert.equal(new Set(confirmedIds).size, 3);
+
+  // Invalidate middle winner (index 1 in chronological order) and redraw one replacement
+  const middleWinner = winners[1];
+  const invalidatedWinners = winners.map((w) =>
+    w.roundId === middleWinner.roundId ? { ...w, status: 'INVALIDATED' as const } : w
+  );
+  const reconciledPrizes = reconcilePrizesWithWinners(prizes, invalidatedWinners);
+  assert.equal(reconciledPrizes.find((p) => p.id === 'SIM-PRIZE-3')?.drawnCount, 2);
+
+  const redrawRes = executeBrowserSimulationDraw({
+    requestId: 'seq-redraw-1',
+    prizeId: 'SIM-PRIZE-3',
+    participants,
+    prizes: reconciledPrizes,
+    winners: invalidatedWinners,
+    history,
+    allowDuplicateWinners: false,
+  });
+  assert.equal(redrawRes.ok, true);
+  assert.ok(redrawRes.winnerRecord);
+  const finalConfirmedIds = redrawRes.nextWinners
+    .filter((w) => w.status === 'CONFIRMED')
+    .map((w) => w.participantId);
+  assert.equal(finalConfirmedIds.length, 3);
+  assert.equal(new Set(finalConfirmedIds).size, 3);
+});
+
+test('absentee exclusion prevents invalidated winner from being redrawn in single-slot simulation redraw', () => {
+  const participants = generateSimulationParticipants(4); // SIM-001..SIM-004
+  let prizes = createDefaultSimulationPrizes();
+  let winners: WinnerRecord[] = [];
+  let history: ReturnType<typeof executeBrowserSimulationDraw>['nextHistory'] = [];
+
+  for (let i = 0; i < 3; i++) {
+    const res = executeBrowserSimulationDraw({
+      requestId: `absent-seq-${i}`,
+      prizeId: 'SIM-PRIZE-3',
+      participants,
+      prizes,
+      winners,
+      history,
+      allowDuplicateWinners: false,
+    });
+    assert.equal(res.ok, true);
+    prizes = res.nextPrizes;
+    winners = res.nextWinners;
+    history = res.nextHistory;
+  }
+
+  // Mark slot 03 (chronologically third, index 0 in reverse-prepended array) as absent + invalidated
+  const absentWinner = winners[0];
+  const updatedParticipants = participants.map((p) =>
+    p.id === absentWinner.participantId ? { ...p, excluded: true } : p
+  );
+  const invalidatedWinners = winners.map((w) =>
+    w.roundId === absentWinner.roundId ? { ...w, status: 'INVALIDATED' as const } : w
+  );
+  const reconciledPrizes = reconcilePrizesWithWinners(prizes, invalidatedWinners);
+
+  const redrawRes = executeBrowserSimulationDraw({
+    requestId: 'absent-redraw-1',
+    prizeId: 'SIM-PRIZE-3',
+    participants: updatedParticipants,
+    prizes: reconciledPrizes,
+    winners: invalidatedWinners,
+    history,
+    allowDuplicateWinners: false,
+  });
+
+  assert.equal(redrawRes.ok, true);
+  assert.ok(redrawRes.winnerRecord);
+  // Only 1 participant remained eligible; must NOT be the absent winner or existing 2 confirmed winners
+  assert.notEqual(redrawRes.winnerRecord.participantId, absentWinner.participantId);
+  const finalConfirmed = redrawRes.nextWinners.filter((w) => w.status === 'CONFIRMED');
+  assert.equal(finalConfirmed.length, 3);
+  assert.equal(new Set(finalConfirmed.map((w) => w.participantId)).size, 3);
+});
+
+
 

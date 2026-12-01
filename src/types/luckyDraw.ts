@@ -7,6 +7,18 @@ export type DrawPhase =
 
 export type DrawSpeedSeconds = 10 | 15 | 20 | 30;
 
+export type DrawGapSeconds = 0.5 | 1 | 2 | 3;
+
+export type WinnerSlotCount = 1 | 2 | 3 | 4 | 5;
+
+export type WinnerSlotStatus = 'EMPTY' | 'SHUFFLING' | 'CONFIRMED';
+
+export interface WinnerSlotState {
+  slotIndex: number;
+  status: WinnerSlotStatus;
+  winner: WinnerRecord | null;
+}
+
 export type AppViewMode = 'register' | 'draw' | 'admin';
 
 export type OperationMode = 'live' | 'simulation';
@@ -101,6 +113,7 @@ export interface AuthSessionState {
   authenticated: boolean;
   needsFirstRunSetup: boolean;
   authSource: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
+  authMethod?: 'bcrypt' | 'scrypt' | 'passcode' | 'claimed' | 'unconfigured' | 'invalid_config';
   envRequired?: boolean;
 }
 

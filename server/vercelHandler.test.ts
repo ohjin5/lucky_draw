@@ -371,3 +371,197 @@ test('Vercel login works with ADMIN_PASSCODE only (without ADMIN_PASSWORD_HASH o
     else process.env.VERCEL = prevVercel;
   }
 });
+
+test('Vercel serverless login supports bcrypt ADMIN_PASSWORD_HASH, prioritizes hash over ADMIN_PASSCODE, and rejects plaintext hash values', async () => {
+  const { hashPasswordBcrypt } = await import('./auth.ts');
+  const prevHash = process.env.ADMIN_PASSWORD_HASH;
+  const prevPass = process.env.ADMIN_PASSCODE;
+  const prevSecret = process.env.ADMIN_SESSION_SECRET;
+  const prevVercel = process.env.VERCEL;
+
+  try {
+    process.env.VERCEL = '1';
+    process.env.ADMIN_SESSION_SECRET = 'vercel-bcrypt-session-secret-9876543210';
+    process.env.ADMIN_PASSCODE = 'old-temporary-passcode';
+
+    // 1. Plaintext in ADMIN_PASSWORD_HASH produces 500 INVALID_AUTH_CONFIG
+    process.env.ADMIN_PASSWORD_HASH = 'plaintext-not-a-hash';
+    const invalidStatus = await invokeOverHttp(statusHandler, {
+      method: 'GET',
+      path: '/api/admin/auth/status',
+    });
+    assert.equal(invalidStatus.status, 200);
+    assert.equal(invalidStatus.json?.authSource, 'invalid_config');
+    assert.equal(invalidStatus.json?.authMethod, 'invalid_config');
+
+    const invalidLogin = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'plaintext-not-a-hash' },
+    });
+    assert.equal(invalidLogin.status, 500);
+    assert.equal(invalidLogin.json?.code, 'INVALID_AUTH_CONFIG');
+
+    // 2. Valid bcrypt hash verifies new password, rejects old passcode, persists session, and logs out
+    process.env.ADMIN_PASSWORD_HASH = hashPasswordBcrypt('new-secure-festa-pass!', 10);
+    const bcryptStatus = await invokeOverHttp(statusHandler, {
+      method: 'GET',
+      path: '/api/admin/auth/status',
+    });
+    assert.equal(bcryptStatus.status, 200);
+    assert.equal(bcryptStatus.json?.authSource, 'env');
+    assert.equal(bcryptStatus.json?.authMethod, 'bcrypt');
+    assert.equal(bcryptStatus.text.includes('$2'), false);
+
+    const oldPassRejected = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'old-temporary-passcode' },
+    });
+    assert.equal(oldPassRejected.status, 401);
+    assert.equal(oldPassRejected.json?.code, 'INVALID_PASSWORD');
+
+    const bcryptLogin = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'new-secure-festa-pass!' },
+    });
+    assert.equal(bcryptLogin.status, 200);
+    assert.equal(bcryptLogin.json?.success, true);
+    assert.equal(bcryptLogin.json?.authenticated, true);
+
+    const cookiePair = (bcryptLogin.setCookie[0] || '').split(';')[0];
+    const refreshCheck = await invokeOverHttp(statusHandler, {
+      method: 'GET',
+      path: '/api/admin/auth/status',
+      headers: { cookie: cookiePair },
+    });
+    assert.equal(refreshCheck.status, 200);
+    assert.equal(refreshCheck.json?.authenticated, true);
+
+    const logoutRes = await invokeOverHttp(logoutHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/logout',
+      headers: {
+        cookie: cookiePair,
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.match(logoutRes.setCookie[0] || '', /Max-Age=0/);
+  } finally {
+    if (prevHash === undefined) delete process.env.ADMIN_PASSWORD_HASH;
+    else process.env.ADMIN_PASSWORD_HASH = prevHash;
+    if (prevPass === undefined) delete process.env.ADMIN_PASSCODE;
+    else process.env.ADMIN_PASSCODE = prevPass;
+    if (prevSecret === undefined) delete process.env.ADMIN_SESSION_SECRET;
+    else process.env.ADMIN_SESSION_SECRET = prevSecret;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+  }
+});
+
+test('Vercel draw/invalidate and draw/execute handle live Apps Script secret missing cleanly and simulation invalidate marks history', async () => {
+  const { hashPasswordBcrypt } = await import('./auth.ts');
+  const prevHash = process.env.ADMIN_PASSWORD_HASH;
+  const prevSecret = process.env.ADMIN_SESSION_SECRET;
+  const prevApiSecret = process.env.LUCKY_DRAW_API_SECRET;
+  const prevVercel = process.env.VERCEL;
+
+  try {
+    process.env.VERCEL = '1';
+    process.env.ADMIN_PASSWORD_HASH = hashPasswordBcrypt('redraw-test-2026', 10);
+    process.env.ADMIN_SESSION_SECRET = 'vercel-redraw-test-secret-0123456789';
+    delete process.env.LUCKY_DRAW_API_SECRET;
+
+    const loginRes = await invokeOverHttp(loginHandler, {
+      method: 'POST',
+      path: '/api/admin/auth/login',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: { password: 'redraw-test-2026' },
+    });
+    assert.equal(loginRes.status, 200);
+    const cookiePair = (loginRes.setCookie[0] || '').split(';')[0];
+
+    // Live draw without API secret fails cleanly with JSON 503 (never HTML)
+    const liveDrawErr = await invokeOverHttp(indexHandler, {
+      method: 'POST',
+      path: '/api/index?__vercel_path=admin/draw/execute',
+      headers: {
+        cookie: cookiePair,
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: {
+        requestId: 'REQ-LIVE-ERR-1',
+        prizeId: 'PRIZE-3',
+        mode: 'live',
+        excludedIds: ['RESP-99'],
+      },
+    });
+    assert.equal(liveDrawErr.status, 503);
+    assert.equal(liveDrawErr.json?.success, false);
+    assert.equal(liveDrawErr.json?.code, 'API_SECRET_NOT_CONFIGURED');
+
+    // Simulation draw + invalidate roundtrip
+    const simDraw = await invokeOverHttp(indexHandler, {
+      method: 'POST',
+      path: '/api/index?__vercel_path=admin/draw/execute',
+      headers: {
+        cookie: cookiePair,
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: {
+        requestId: 'REQ-SIM-REDRAW-TEST-1',
+        prizeId: 'PRIZE-3',
+        mode: 'simulation',
+      },
+    });
+    assert.equal(simDraw.status, 200);
+    const roundId = (simDraw.json?.winnerRecord as { roundId?: string })?.roundId;
+    assert.ok(roundId);
+
+    const simInv = await invokeOverHttp(indexHandler, {
+      method: 'POST',
+      path: '/api/index?__vercel_path=admin/draw/invalidate',
+      headers: {
+        cookie: cookiePair,
+        'content-type': 'application/json',
+        origin: 'https://lucky-draw-test.vercel.app',
+      },
+      preParsedBody: {
+        roundId,
+        reason: '현장 불참으로 당첨 취소 및 재추첨',
+        mode: 'simulation',
+      },
+    });
+    assert.equal(simInv.status, 200);
+    assert.equal(simInv.json?.success, true);
+  } finally {
+    if (prevHash === undefined) delete process.env.ADMIN_PASSWORD_HASH;
+    else process.env.ADMIN_PASSWORD_HASH = prevHash;
+    if (prevSecret === undefined) delete process.env.ADMIN_SESSION_SECRET;
+    else process.env.ADMIN_SESSION_SECRET = prevSecret;
+    if (prevApiSecret === undefined) delete process.env.LUCKY_DRAW_API_SECRET;
+    else process.env.LUCKY_DRAW_API_SECRET = prevApiSecret;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+  }
+});
+

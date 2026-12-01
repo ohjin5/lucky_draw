@@ -1,8 +1,19 @@
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
 
 const SESSION_COOKIE_NAME = 'lucky_draw_admin_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const BCRYPT_HASH_RE = /^\$2[aby]\$(0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/;
+const SCRYPT_HASH_RE = /^scrypt:[0-9a-f]{16,}:[0-9a-f]{128}$/i;
+
+export type AuthMethod =
+  | 'bcrypt'
+  | 'scrypt'
+  | 'passcode'
+  | 'claimed'
+  | 'unconfigured'
+  | 'invalid_config';
 
 const ephemSessionSecret = crypto.randomBytes(32);
 let claimedPasscodeHash: string | null = null;
@@ -41,6 +52,20 @@ function getSessionSecret(): Buffer {
   return ephemSessionSecret;
 }
 
+export function hashPasswordBcrypt(password: string, cost = 12): string {
+  const safeCost = Math.min(14, Math.max(10, Math.floor(cost)));
+  return bcrypt.hashSync(password, safeCost);
+}
+
+export function verifyPasswordBcrypt(password: string, storedHash: string): boolean {
+  if (!BCRYPT_HASH_RE.test(storedHash)) return false;
+  try {
+    return bcrypt.compareSync(password, storedHash);
+  } catch {
+    return false;
+  }
+}
+
 export function hashPasswordScrypt(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -58,22 +83,34 @@ export function verifyPasswordScrypt(password: string, storedHash: string): bool
   return crypto.timingSafeEqual(derived, expected);
 }
 
+export function isValidAdminPasswordHashFormat(rawHash: string): boolean {
+  const normalized = normalizeEnvValue(rawHash);
+  return BCRYPT_HASH_RE.test(normalized) || SCRYPT_HASH_RE.test(normalized);
+}
+
 function getConfiguredAuthState(): {
   source: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
+  method: AuthMethod;
   verify: (password: string) => boolean;
 } {
   const envHash = normalizeEnvValue(process.env.ADMIN_PASSWORD_HASH);
   if (envHash.length > 0) {
-    const parts = envHash.split(':');
-    const validScryptFormat =
-      parts.length === 3 &&
-      parts[0] === 'scrypt' &&
-      parts[1].length >= 8 &&
-      /^[0-9a-f]+$/i.test(parts[2]) &&
-      parts[2].length === 128;
-    if (validScryptFormat) {
+    if (BCRYPT_HASH_RE.test(envHash)) {
       return {
         source: 'env',
+        method: 'bcrypt',
+        verify: (pw) => {
+          if (verifyPasswordBcrypt(pw, envHash)) return true;
+          const trimmed = pw.trim();
+          return trimmed !== pw && trimmed.length > 0 && verifyPasswordBcrypt(trimmed, envHash);
+        },
+      };
+    }
+
+    if (SCRYPT_HASH_RE.test(envHash)) {
+      return {
+        source: 'env',
+        method: 'scrypt',
         verify: (pw) => {
           try {
             if (verifyPasswordScrypt(pw, envHash)) return true;
@@ -85,17 +122,22 @@ function getConfiguredAuthState(): {
         },
       };
     }
+
+    // Never fall back to plaintext comparison or ignore malformed ADMIN_PASSWORD_HASH
     return {
       source: 'invalid_config',
+      method: 'invalid_config',
       verify: () => false,
     };
   }
 
+  // Temporary compatibility fallback while migrating Vercel deployments to ADMIN_PASSWORD_HASH
   const envPasscode = normalizeEnvValue(process.env.ADMIN_PASSCODE);
   if (envPasscode.length > 0) {
     const expectedDigest = crypto.createHash('sha256').update(envPasscode).digest();
     return {
       source: 'env',
+      method: 'passcode',
       verify: (pw) => {
         const trimmed = pw.trim();
         if (!trimmed) return false;
@@ -111,12 +153,14 @@ function getConfiguredAuthState(): {
     const hashRef = claimedPasscodeHash;
     return {
       source: 'claimed',
+      method: 'claimed',
       verify: (pw) => verifyPasswordScrypt(pw, hashRef),
     };
   }
 
   return {
     source: 'unconfigured',
+    method: 'unconfigured',
     verify: () => false,
   };
 }
@@ -124,6 +168,7 @@ function getConfiguredAuthState(): {
 export function getAuthStatus(): {
   needsFirstRunSetup: boolean;
   authSource: 'env' | 'claimed' | 'unconfigured' | 'invalid_config';
+  authMethod: AuthMethod;
   envRequired: boolean;
 } {
   const state = getConfiguredAuthState();
@@ -132,6 +177,7 @@ export function getAuthStatus(): {
   return {
     needsFirstRunSetup: state.source === 'unconfigured' && !isVercelServerless,
     authSource: state.source,
+    authMethod: state.method,
     envRequired,
   };
 }
@@ -146,7 +192,10 @@ export function claimInitialAdminPassword(password: string): {
     return {
       ok: false,
       code: 'ALREADY_CONFIGURED',
-      error: '관리자 비밀번호가 이미 설정되어 있습니다. 일반 로그인 화면에서 비밀번호를 입력해 주세요.',
+      error:
+        state.source === 'invalid_config'
+          ? 'ADMIN_PASSWORD_HASH 환경변수 형식이 올바르지 않습니다. 해시값을 수정한 뒤 다시 로그인해 주세요.'
+          : '관리자 비밀번호가 이미 설정되어 있습니다. 일반 로그인 화면에서 비밀번호를 입력해 주세요.',
     };
   }
   if (isVercelRuntime()) {

@@ -4,8 +4,12 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ command, mode }) => {
+  const isDevServer = command === 'serve' && mode !== 'production';
   return {
+    define: {
+      __IS_DEV_SERVER__: JSON.stringify(isDevServer),
+    },
     plugins: [
       react(),
       tailwindcss(),

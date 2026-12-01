@@ -255,6 +255,7 @@ export function createApiApp(): express.Express {
       authenticated: isRequestAuthenticated(req),
       needsFirstRunSetup: authStatus.needsFirstRunSetup,
       authSource: authStatus.authSource,
+      authMethod: authStatus.authMethod,
       envRequired: authStatus.envRequired,
     });
   };
@@ -303,7 +304,8 @@ export function createApiApp(): express.Express {
       res.status(500).json({
         success: false,
         code: 'INVALID_AUTH_CONFIG',
-        message: '관리자 인증 서버 설정(ADMIN_PASSWORD_HASH 형식)을 확인해 주세요.',
+        message:
+          'ADMIN_PASSWORD_HASH 값이 올바른 해시 형식($2b$... 또는 scrypt:...)이 아닙니다. 평문 비밀번호 대신 해시값을 등록하거나, 임시로 ADMIN_PASSCODE만 사용하려면 ADMIN_PASSWORD_HASH를 비워 주세요.',
       });
       return;
     }
@@ -718,6 +720,7 @@ export function createApiApp(): express.Express {
       prizeRank?: string;
       prizeName?: string;
       mode?: OperationMode;
+      excludedIds?: unknown[];
     };
     const requestId = String(body.requestId || '').trim();
     const prizeId = String(body.prizeId || '').trim();
@@ -739,7 +742,10 @@ export function createApiApp(): express.Express {
     }
 
     const settings = getSettings();
-    const excludedIds = Array.from(getExcludedIds());
+    const bodyExcluded = Array.isArray(body.excludedIds)
+      ? body.excludedIds.map((id) => String(id || '').trim()).filter(Boolean)
+      : [];
+    const excludedIds = Array.from(new Set([...getExcludedIds(), ...bodyExcluded]));
 
     if (mode === 'live') {
       const cached = liveDrawIdempotencyCache.get(requestId);
@@ -865,9 +871,17 @@ export function createApiApp(): express.Express {
   });
 
   app.post('/api/admin/draw/invalidate', requireAdminAuth, verifyCsrfAndOrigin, async (req, res) => {
-    const body = (req.body || {}) as { roundId?: string; reason?: string; mode?: OperationMode };
+    const body = (req.body || {}) as {
+      roundId?: string;
+      reason?: string;
+      mode?: OperationMode;
+      participantId?: string;
+      markAbsent?: boolean;
+    };
     const roundId = String(body.roundId || '').trim();
     const reason = String(body.reason || '관리자 무효 처리').trim().slice(0, 120);
+    const participantId = String(body.participantId || '').trim();
+    const markAbsent = body.markAbsent === true;
     const mode: OperationMode = body.mode === 'simulation' ? 'simulation' : 'live';
 
     if (!roundId) {
@@ -876,7 +890,12 @@ export function createApiApp(): express.Express {
     }
 
     if (mode === 'live') {
-      const apiRes = await callAppsScriptPost('invalidateWinner', { roundId, reason });
+      const apiRes = await callAppsScriptPost('invalidateWinner', {
+        roundId,
+        reason,
+        participantId,
+        markAbsent,
+      });
       if (!apiRes.ok) {
         res.status(apiRes.code === 'UNKNOWN_ACTION' ? 501 : 502).json({
           success: false,
@@ -884,6 +903,9 @@ export function createApiApp(): express.Express {
           message: apiRes.message,
         });
         return;
+      }
+      if (markAbsent && participantId) {
+        toggleExcludedId(participantId, true);
       }
       res.json({ success: true, mode: 'live' });
       return;

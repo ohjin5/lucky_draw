@@ -10,6 +10,7 @@ interface AdminAuthModalProps {
   onSuccess: (sessionToken?: string) => Promise<void>;
   onRefreshAuth?: () => Promise<AuthSessionState | void>;
   onSwitchToLogin?: () => void;
+  onOpenDevHashTool?: () => void;
 }
 
 export function AdminAuthModal({
@@ -19,6 +20,7 @@ export function AdminAuthModal({
   onSuccess,
   onRefreshAuth,
   onSwitchToLogin,
+  onOpenDevHashTool,
 }: AdminAuthModalProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -162,6 +164,17 @@ export function AdminAuthModal({
             : '행운권 추첨 및 참가자 명단 관리를 위해 관리자 비밀번호를 입력해 주세요.'}
         </p>
 
+        {!isFirstRun && authState.authSource === 'invalid_config' && (
+          <div
+            role="alert"
+            data-testid="auth-invalid-config-banner"
+            className="mt-4 rounded-xl border border-rose-400/40 bg-rose-950/55 px-4 py-3 text-xs leading-relaxed text-rose-100"
+          >
+            <strong className="font-semibold text-white">해시 설정 확인 필요:</strong>{' '}
+            현재 <code className="font-mono">ADMIN_PASSWORD_HASH</code>에 해시 형식이 아닌 값이 들어 있어 로그인할 수 없습니다.
+          </div>
+        )}
+
         {!isFirstRun && authState.envRequired && (
           <div
             role="status"
@@ -170,6 +183,17 @@ export function AdminAuthModal({
             Vercel 서버 환경변수(<code className="font-mono">ADMIN_PASSWORD_HASH</code> 또는{' '}
             <code className="font-mono">ADMIN_PASSCODE</code>)가 아직 등록되지 않았습니다.
             Vercel Dashboard → Settings → Environment Variables에 등록 후 재배포해 주세요.
+          </div>
+        )}
+
+        {!isFirstRun && authState.authMethod === 'passcode' && (
+          <div
+            role="status"
+            data-testid="auth-passcode-fallback-notice"
+            className="mt-4 rounded-xl border border-[#39A5FF]/30 bg-[#0A2345]/75 px-4 py-2.5 text-xs leading-relaxed text-[#B7E5FF]/90"
+          >
+            현재 임시 호환 방식(<code className="font-mono">ADMIN_PASSCODE</code>)으로 인증 중입니다.
+            해시 전환이 완료되면 <code className="font-mono">ADMIN_PASSWORD_HASH</code>가 우선 적용됩니다.
           </div>
         )}
 
@@ -240,6 +264,19 @@ export function AdminAuthModal({
                 : '관리자 모드 입장'}
           </button>
         </form>
+
+        {import.meta.env.DEV && __IS_DEV_SERVER__ && onOpenDevHashTool && (
+          <div className="mt-5 border-t border-white/10 pt-4 text-center">
+            <button
+              type="button"
+              onClick={onOpenDevHashTool}
+              data-testid="open-dev-hash-tool-btn"
+              className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-amber-400/35 bg-amber-950/35 px-3.5 py-2 text-xs font-medium text-amber-200 transition-colors hover:border-amber-300/60 hover:bg-amber-900/45 hover:text-white focus-visible:outline-2 focus-visible:outline-amber-300"
+            >
+              개발 환경 전용: ADMIN_PASSWORD_HASH 해시 생성기 열기 →
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

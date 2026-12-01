@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  DrawGapSeconds,
   DrawMetrics,
   DrawPhase,
   DrawSpeedSeconds,
@@ -26,7 +27,10 @@ import type {
   Prize,
   SystemCapabilities,
   WinnerRecord,
+  WinnerSlotCount,
+  WinnerSlotState,
 } from '../types/luckyDraw';
+import { formatSlotNumber } from '../utils/drawLogic';
 
 interface PresenterControlDrawerProps {
   open: boolean;
@@ -44,6 +48,14 @@ interface PresenterControlDrawerProps {
   selectedPrizeId: string;
   onSelectPrize: (prizeId: string) => void;
   winners: WinnerRecord[];
+  winnerSlots: WinnerSlotState[];
+  batchCount: WinnerSlotCount;
+  canChangeBatchCount: boolean;
+  onSelectBatchCount: (count: WinnerSlotCount) => void;
+  drawGapSeconds: DrawGapSeconds;
+  onSelectDrawGap: (sec: DrawGapSeconds) => void;
+  onRequestSlotRedraw: (slotIndex: number) => void;
+  redrawingSlotIndex: number | null;
   settings: EventSettings;
   loadingData: boolean;
   dataConnectionError?: string;
@@ -76,6 +88,15 @@ const SPEED_OPTIONS: { value: DrawSpeedSeconds; label: string }[] = [
   { value: 30, label: '특별 추첨: 30초' },
 ];
 
+const BATCH_COUNT_OPTIONS: WinnerSlotCount[] = [1, 2, 3, 4, 5];
+
+const DRAW_GAP_OPTIONS: { value: DrawGapSeconds; label: string }[] = [
+  { value: 0.5, label: '0.5초' },
+  { value: 1, label: '1초' },
+  { value: 2, label: '2초' },
+  { value: 3, label: '3초' },
+];
+
 const SIM_PRESETS = [2, 10, 30, 100];
 const INACTIVITY_TIMEOUT_MS = 30000;
 
@@ -95,6 +116,14 @@ export function PresenterControlDrawer({
   selectedPrizeId,
   onSelectPrize,
   winners,
+  winnerSlots,
+  batchCount,
+  canChangeBatchCount,
+  onSelectBatchCount,
+  drawGapSeconds,
+  onSelectDrawGap,
+  onRequestSlotRedraw,
+  redrawingSlotIndex,
   settings,
   loadingData,
   dataConnectionError,
@@ -425,8 +454,43 @@ export function PresenterControlDrawer({
           </section>
 
           {/* D. 추첨 설정 */}
-          <section className="space-y-3 border-t border-[#39A5FF]/15 pt-5">
+          <section className="space-y-3.5 border-t border-[#39A5FF]/15 pt-5">
             <h3 className="text-xs font-bold tracking-wide text-[#39A5FF]">D. 추첨 설정</h3>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-medium text-[#B7E5FF]">한 번에 추첨할 인원</span>
+                <span className="font-mono-num text-[11px] font-semibold text-[#39A5FF]">
+                  {batchCount}명
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {BATCH_COUNT_OPTIONS.map((countOpt) => (
+                  <button
+                    key={countOpt}
+                    type="button"
+                    data-testid={`batch-count-${countOpt}`}
+                    disabled={!canChangeBatchCount}
+                    onClick={() => onSelectBatchCount(countOpt)}
+                    className={`min-h-[38px] rounded-xl border text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                      batchCount === countOpt
+                        ? 'border-[#39A5FF] bg-[#246BFD] text-white shadow-[0_6px_16px_-6px_rgba(36,107,253,0.9)]'
+                        : 'border-[#39A5FF]/20 bg-[#0A2345]/60 text-[#B7E5FF]/85 hover:border-[#39A5FF]/50'
+                    }`}
+                  >
+                    {countOpt}명
+                  </button>
+                ))}
+              </div>
+              {!canChangeBatchCount && (
+                <p
+                  data-testid="batch-count-locked-hint"
+                  className="mt-1.5 text-[11px] leading-relaxed text-amber-200/90"
+                >
+                  당첨자가 확정된 상태에서는 인원 수를 변경할 수 없습니다. &lsquo;다음 추첨 준비&rsquo; 후 변경해 주세요.
+                </p>
+              )}
+            </div>
 
             <div>
               <span className="mb-1.5 block text-xs font-medium text-[#B7E5FF]">네임 셔플 시간</span>
@@ -444,6 +508,28 @@ export function PresenterControlDrawer({
                     }`}
                   >
                     {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-[#B7E5FF]">순차 추첨 간격</span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {DRAW_GAP_OPTIONS.map((gapOpt) => (
+                  <button
+                    key={gapOpt.value}
+                    type="button"
+                    data-testid={`draw-gap-${gapOpt.value}`}
+                    disabled={isArenaActive}
+                    onClick={() => onSelectDrawGap(gapOpt.value)}
+                    className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      drawGapSeconds === gapOpt.value
+                        ? 'border-[#39A5FF] bg-[#246BFD]/30 text-white'
+                        : 'border-[#39A5FF]/20 bg-[#0A2345]/60 text-[#B7E5FF]/80 hover:border-[#39A5FF]/50'
+                    }`}
+                  >
+                    {gapOpt.label}
                   </button>
                 ))}
               </div>
@@ -494,6 +580,59 @@ export function PresenterControlDrawer({
               </div>
             </div>
           </section>
+
+          {/* 당첨자 개별 재추첨 관리 (확정된 당첨자가 있을 때 표시) */}
+          {winnerSlots.some((s) => s.status === 'CONFIRMED' && s.winner) && (
+            <section
+              data-testid="slot-redraw-section"
+              className="space-y-2.5 border-t border-[#39A5FF]/15 pt-5"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold tracking-wide text-[#39A5FF]">
+                  당첨자 개별 재추첨
+                </h3>
+                <span className="text-[11px] text-[#B7E5FF]/70">
+                  무효화 확인 후 해당 영역만 재추첨
+                </span>
+              </div>
+              <div className="space-y-2">
+                {winnerSlots.map((slot) => {
+                  if (slot.status !== 'CONFIRMED' || !slot.winner) return null;
+                  const labelNum = formatSlotNumber(slot.slotIndex);
+                  const isBusy = isArenaActive || redrawingSlotIndex !== null;
+                  return (
+                    <div
+                      key={slot.slotIndex}
+                      data-testid={`slot-manage-row-${slot.slotIndex}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#39A5FF]/22 bg-[#0A2345]/75 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white">
+                          <span className="font-mono-num mr-1.5 text-[#39A5FF]">
+                            당첨자 {labelNum}
+                          </span>
+                          <span>— {slot.winner.name}</span>
+                        </div>
+                        <div className="truncate text-[11px] text-[#B7E5FF]/70">
+                          {slot.winner.department} · {slot.winner.prizeRank}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`redraw-slot-${slot.slotIndex}`}
+                        disabled={isBusy}
+                        onClick={() => onRequestSlotRedraw(slot.slotIndex)}
+                        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-amber-300/35 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>재추첨</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* E. 행사 운영 */}
           <section className="space-y-3 border-t border-[#39A5FF]/15 pt-5">
