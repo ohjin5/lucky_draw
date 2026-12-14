@@ -283,7 +283,10 @@ export function getEligibleCandidates(
 export function reconcilePrizesWithWinners(prizes: Prize[], winners: WinnerRecord[]): Prize[] {
   const confirmedCountsByPrizeId = new Map<string, number>();
   for (const w of winners) {
-    if (w.status !== 'CONFIRMED') continue;
+    if (w.status !== 'CONFIRMED') {
+      if (!confirmedCountsByPrizeId.has(w.prizeId)) confirmedCountsByPrizeId.set(w.prizeId, 0);
+      continue;
+    }
     confirmedCountsByPrizeId.set(w.prizeId, (confirmedCountsByPrizeId.get(w.prizeId) || 0) + 1);
   }
 
@@ -292,7 +295,10 @@ export function reconcilePrizesWithWinners(prizes: Prize[], winners: WinnerRecor
     const baseDrawn = Number.isFinite(p.drawnCount) ? Math.max(0, p.drawnCount) : 0;
     const drawnCount = winnerCount !== undefined ? winnerCount : baseDrawn;
     const remainingCount = Math.max(0, p.quantity - drawnCount);
-    const status = normalizePrizeStatus(p.status, drawnCount, p.quantity);
+    const status = normalizePrizeStatus(
+      winnerCount !== undefined && p.status === 'COMPLETED' && remainingCount > 0 ? 'ACTIVE' : p.status,
+      drawnCount, p.quantity
+    );
     return {
       ...p,
       drawnCount,

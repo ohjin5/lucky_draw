@@ -452,7 +452,7 @@ export function createApiApp(): express.Express {
     const normalized = normalizeParticipants(apiRes.data?.participants || []);
     const participants = normalized.map((p) => ({
       ...p,
-      excluded: excludedIds.has(p.id),
+      excluded: p.excluded || excludedIds.has(p.id),
     }));
 
     res.json({
@@ -781,6 +781,7 @@ export function createApiApp(): express.Express {
         prizeId,
         prizeRank,
         prizeName,
+        prizeQuantity: storedPrize?.quantity,
         allowDuplicates: settings.allowDuplicateWinners,
         excludedIds,
       });

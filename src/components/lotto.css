@@ -1,0 +1,306 @@
+.lotto {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  color: white;
+  background:
+    radial-gradient(ellipse at 68% 86%, #1765d3aa, transparent 50%),
+    linear-gradient(118deg, transparent 55%, #15449055, transparent 70%), #030e29;
+  font: bold clamp(14px, 2.3vmin, 40px)/1.3 system-ui;
+  overflow: auto;
+}
+.lotto header,
+.lotto section,
+.lotto strong,
+.lotto nav,
+.lotto button,
+.lotto footer,
+.lotto .tray {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+}
+.lotto header {
+  padding: 2vh 3vw;
+  height: 10vh;
+  justify-content: space-between;
+}
+.lotto strong {
+  font-size: 3vmin;
+  margin-right: auto;
+}
+.lotto strong svg {
+  color: #3acfff;
+}
+.lotto header span {
+  color: #67ffda;
+}
+.lotto button,
+.lotto label,
+.lotto nav {
+  background: #0b2047;
+  border: 1px solid #80acff70;
+  border-radius: 1.4vmin;
+  padding: 1.3vmin 1.5vmin;
+  justify-content: center;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+}
+.lotto button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.lotto button:hover:not(:disabled),
+.lotto button[aria-pressed='true'] {
+  border-color: #62eeff;
+  box-shadow:
+    0 0 14px #168cff,
+    inset 0 0 18px #097bff;
+}
+.lotto section {
+  height: 88vh;
+  justify-content: center;
+  padding: 0 4vw;
+}
+.lotto aside,
+.lotto [role='dialog'] {
+  padding: 3vmin;
+  border-radius: 3vmin;
+  background: linear-gradient(135deg, #132958ee, #020c23fa);
+  border: 1px solid #709cd5;
+  box-shadow: 0 2vh 9vh #01092188;
+  max-height: 86vh;
+  overflow: auto;
+}
+.lotto aside {
+  width: 36vw;
+  min-width: 320px;
+}
+.lotto nav {
+  padding: 0.5vmin;
+  text-align: center;
+}
+.lotto nav > * {
+  flex: 1;
+}
+.lotto nav b,
+.lotto .go {
+  border-radius: 1vmin;
+  background: linear-gradient(#178aff, #0344dc);
+  box-shadow: inset 0 1px 3px #91eeff;
+  padding: 1.5vmin;
+}
+.lotto h1 {
+  font-size: 4.8vmin;
+  font-weight: 900;
+  margin: 2vmin 0;
+}
+.lotto .prizeList {
+  max-height: 42vh;
+  overflow: auto;
+}
+.lotto .prizeList button,
+.lotto aside > .go {
+  width: 100%;
+  justify-content: flex-start;
+  margin: 0.85vmin 0;
+  font-size: 2.6vmin;
+  padding: 1.45vmin;
+}
+.lotto .prizeList b {
+  padding-right: 1vw;
+  border-right: 1px solid #7797c4;
+}
+.lotto .prizeList small {
+  margin-left: auto;
+  background: #ffffff1c;
+  border-radius: 1vmin;
+  padding: 0.2em 0.7em;
+}
+.lotto aside > .go {
+  justify-content: center;
+  font-size: 3vmin;
+  margin-top: 2vh;
+  padding: 2vh;
+}
+.lotto article {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  text-align: center;
+}
+.lotto .globe {
+  position: relative;
+  width: min(46vw, 65vh);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 44% 38%, #447cbe40, #031127ac 60%, #95eaff);
+  box-shadow:
+    inset 0 0 2vmin #bfeaff,
+    0 0 4vmin #187cff99,
+    0 0 0 3px #c4eaff;
+  margin: 10vh 0 8vh;
+}
+.lotto article:has(.tray) .globe {
+  width: min(55vw, 53vh);
+  margin: 6vh 0 0;
+}
+.lotto .globe canvas {
+  position: absolute;
+  width: 100%;
+  height: 118%;
+  left: 0;
+  bottom: 0;
+}
+.lotto .globe i {
+  position: absolute;
+  top: -14%;
+  left: 40%;
+  width: 20%;
+  height: 23%;
+  background: linear-gradient(90deg, #fff9, transparent 15%, #6cabff44 70%, #fff9);
+  border: 2px solid #bcdeff;
+  border-radius: 12%;
+}
+.lotto .globe:after,
+.lotto .globe:before,
+.lotto .globe b {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 10% 6% at 26% 17%, #fff9, transparent),
+    linear-gradient(115deg, transparent 15%, #ffe6 21%, transparent 25%);
+  box-shadow: inset 0 0 2vmin #ffffff8c;
+}
+.lotto .globe:before,
+.lotto .globe b {
+  inset: 92% 18% -10%;
+  border-radius: 30% / 45%;
+  background: linear-gradient(
+    90deg,
+    #23519b,
+    #fff 12%,
+    #203766 24%,
+    #091124,
+    #91abcd 79%,
+    #fff 89%,
+    #254979
+  );
+  border-bottom: 0.9vh solid #51ffff;
+  box-shadow: 0 1vh 2vh #008cff;
+}
+.lotto .globe b {
+  inset: 104% 10% -14%;
+}
+.lotto .tray {
+  position: relative;
+  background: #051936ee;
+  padding: 1.6vh 3vw;
+  border: 3px solid #95eaff;
+  border-radius: 3vh;
+  box-shadow: 0 0 30px #28aaff;
+}
+.lottoBall {
+  display: grid;
+  place-items: center;
+  width: 7vh;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background-image: radial-gradient(circle at 30% 18%, white, transparent 30%, #0001 55%, #000b);
+  box-shadow: inset 0 0 5px white;
+  animation: land 0.55s ease-out;
+}
+.lottoBall b {
+  background: white;
+  color: #03102f;
+  font-size: 2vh;
+  padding: 0.45em 0.21em;
+  border-radius: 50%;
+}
+.tray .lottoBall {
+  width: 9vh;
+}
+.lottoBall:empty {
+  background: #041835;
+  box-shadow: inset 0 0 12px #27acff;
+}
+@keyframes land {
+  from {
+    transform: translateY(-12vh) scale(0.5);
+  }
+}
+.lottoCover {
+  position: fixed;
+  inset: 0;
+  background: #000b;
+  backdrop-filter: blur(7px);
+  display: grid;
+  place-items: center;
+}
+.lotto [role='dialog'] {
+  width: min(94vw, 106vh);
+  max-height: 96vh;
+  border: 2px solid #ffce65;
+  text-align: center;
+}
+.lotto [role='dialog'] h1 {
+  color: #ffe2a7;
+  margin: 0;
+}
+.lotto p {
+  margin: 1.3vh 0;
+}
+.lotto label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 8% 13% 39% 26% 14%;
+  margin: 1vh 0;
+  font-size: 2.9vh;
+  padding: 0.75vh;
+  overflow-wrap: anywhere;
+}
+.lotto input {
+  height: 3vh;
+  accent-color: #ffbc32;
+}
+.lotto label:has(:checked) {
+  color: #ffe198;
+  background: #472900;
+  border-color: #ffbd36;
+}
+.lotto footer {
+  margin-top: 2vh;
+  justify-content: center;
+}
+.lotto footer button {
+  flex: 1;
+  padding: 2vh 0.5vw;
+}
+@media (max-aspect-ratio: 1/1) {
+  .lotto section {
+    flex-direction: column-reverse;
+    height: auto;
+  }
+  .lotto aside {
+    width: 94vw;
+  }
+  .lotto header {
+    flex-wrap: wrap;
+    height: auto;
+  }
+  .lotto article {
+    margin-bottom: 5vh;
+  }
+  .lotto label {
+    font-size: 3.6vw;
+  }
+  .lottoBall {
+    width: 10vw;
+  }
+  .lottoBall b {
+    font-size: 3vw;
+  }
+}

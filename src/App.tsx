@@ -14,6 +14,7 @@ const DigitalNameShuffleArena = lazy(() =>
     default: m.DigitalNameShuffleArena,
   }))
 );
+const LottoArena = lazy(() => import('./components/LottoArena'));
 const QrCodeModal = lazy(() =>
   import('./components/QrCodeModal').then((m) => ({ default: m.QrCodeModal }))
 );
@@ -84,6 +85,7 @@ export default function App() {
     isDevHashPathname(window.location.pathname)
   );
 
+  const [lotto, setLotto] = useState(false);
   const [mode, setMode] = useState<OperationMode>('simulation');
   const [modeInitialized, setModeInitialized] = useState(false);
   const [showLiveConfirmModal, setShowLiveConfirmModal] = useState(false);
@@ -317,7 +319,7 @@ export default function App() {
         readSafeJsonResponse<ParticipantsResponse>(pRes),
         readSafeJsonResponse<DrawStatusResponse>(dsRes),
         readSafeJsonResponse<{ prizes?: Prize[] }>(prRes),
-        readSafeJsonResponse<{ winners?: WinnerRecord[]; history?: DrawHistoryItem[] }>(hRes),
+        readSafeJsonResponse<{ winners?: WinnerRecord[]; history?: DrawHistoryItem[]; sheetsConnected?: boolean }>(hRes),
         readSafeJsonResponse<{ settings?: EventSettings }>(sRes),
       ]);
 
@@ -420,6 +422,7 @@ export default function App() {
       const hasServerStatus = Boolean(dsRes.ok && dsData?.success !== false);
       const effectiveError =
         dsError ||
+        (!hRes.ok || !hParsed.data || hParsed.data.sheetsConnected === false ? '당첨 이력을 확인할 수 없습니다.' : '') ||
         (participantsFetchError && serverAvail === null ? participantsFetchError : '');
 
       setLiveConnectionError(effectiveError);
@@ -625,7 +628,9 @@ export default function App() {
         const result = executeBrowserSimulationDraw({
           requestId,
           prizeId,
-          participants: snap.participants,
+          participants: extraExcludedIds?.length
+            ? snap.participants.filter(p => !extraExcludedIds.includes(p.id))
+            : snap.participants,
           prizes: snap.prizes,
           winners: snap.winners,
           history: snap.history,
@@ -885,7 +890,18 @@ export default function App() {
             <RegistrationView onOpenAdmin={handleOpenAdminFromRegister} />
           )}
 
-      {effectiveView === 'draw' && (
+      {effectiveView === 'draw' && lotto && (
+        <Suspense fallback={null}>
+          <LottoArena key={mode} mode={mode} participants={activeParticipants}
+            prizes={activePrizes} winners={activeWinners} settings={activeSettings}
+            loading={mode === 'live' && loadingLiveData} error={activeConnectionError}
+            draw={handleExecuteDraw} invalidate={handleInvalidateWinner}
+            refresh={handleRefreshData} clear={clearPersistedWinner}
+            admin={() => navigate('admin')} shuffle={() => setLotto(false)}
+            qr={() => setShowQrModal(true)} />
+        </Suspense>
+      )}
+      {effectiveView === 'draw' && !lotto && (
         <Suspense fallback={null}>
           <DigitalNameShuffleArena
             mode={mode}
@@ -953,7 +969,8 @@ export default function App() {
             onSimInvalidateWinner={handleSimInvalidateWinner}
             onSimSaveSettings={handleSimSaveSettings}
             onSimReset={handleResetSimulation}
-            onNavigateDraw={() => navigate('draw')}
+            onNavigateDraw={() => { setLotto(false); navigate('draw'); }}
+            onNavigateLotto={() => { setLotto(true); navigate('draw'); }}
             onNavigateRegister={() => navigate('register')}
             onOpenQr={() => setShowQrModal(true)}
             onLogout={handleLogout}

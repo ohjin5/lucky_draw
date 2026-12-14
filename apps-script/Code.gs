@@ -140,6 +140,7 @@ function handleDraw_(body) {
     // 멱등성 체크: 동일 requestId 재전송 시 기존 결과 반환
     var existingWinners = winnersSheet.getDataRange().getValues();
     var confirmedWinnerIds = {};
+    var awarded = 0;
     for (var i = 1; i < existingWinners.length; i++) {
       var wRow = existingWinners[i];
       if (String(wRow[1]) === requestId) {
@@ -162,10 +163,14 @@ function handleDraw_(body) {
         });
       }
       if (String(wRow[10]) === 'CONFIRMED') {
+        if (String(wRow[2]) === prizeId) awarded++;
         confirmedWinnerIds[String(wRow[5])] = true;
       }
     }
 
+    if (Number(body.prizeQuantity) > 0 && awarded >= Number(body.prizeQuantity)) {
+      return jsonResponse_({success:false, code:'PRIZE_FULL', message:'이미 정원이 찬 경품입니다. 이력을 확인하세요.'});
+    }
     var allData = readValidParticipants_();
     var candidates = [];
     for (var j = 0; j < allData.participants.length; j++) {
@@ -347,6 +352,39 @@ function doGet() {
   return ContentService.createTextOutput('API_RUNNING').setMimeType(ContentService.MimeType.TEXT);
 }
 
+function registerParticipant_(body) {
+  var department = String(body.department || '').trim();
+  var name = String(body.name || '').trim();
+  if (!department || !name || body.agreed !== true) {
+    return jsonResponse_({success:false, code:'INVALID_PARAMS', message:'신청 정보를 확인하세요.'});
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    if (getSetting_('registrationClosed', 'false') === 'true') {
+      return jsonResponse_({success:false, code:'CLOSED', message:'접수가 마감되었습니다.'});
+    }
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheetByName(SHEET_NAMES.RESPONSES) || ss.getSheets()[0];
+    if (Object.keys(SHEET_NAMES).some(function(k) {
+      return k !== 'RESPONSES' && SHEET_NAMES[k] === sheet.getName();
+    })) return jsonResponse_({success:false, message:'설문지 응답 시트를 확인하세요.'});
+    if (!sheet.getLastRow()) sheet.appendRow(['타임스탬프','소속','이름','동의']);
+    var data = readValidParticipants_();
+    if (data.participants.some(function(p) {return p.department === department && p.name === name;})) {
+      return jsonResponse_({success:false, code:'DUPLICATE', message:'이미 신청했습니다.'});
+    }
+    var now = new Date();
+    function literal(s) {return /^[=+@-]/.test(s) ? "'" + s : s;}
+    sheet.appendRow([now, literal(department), literal(name), '동의']);
+    SpreadsheetApp.flush();
+    return jsonResponse_({success:true, code:'REGISTERED', participant:{
+      id:'RESP-' + sheet.getLastRow(), number:data.validCount + 1, department:department,
+      name:name, timestamp:Utilities.formatDate(now,'Asia/Seoul','yyyy-MM-dd HH:mm:ss')
+    }});
+  } finally { lock.releaseLock(); }
+}
+
 function doPost(e) {
   var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
   if (!verifyToken_(body.token)) {
@@ -354,6 +392,14 @@ function doPost(e) {
   }
 
   var action = String(body.action || '');
+  if (action === 'register') return registerParticipant_(body);
+  if (action === 'participants') {
+    var data = readValidParticipants_();
+    var absent = readAbsentExcludedMap_();
+    data.participants.forEach(function(p) { p.excluded = !!absent[p.id]; });
+    data.success = true;
+    return jsonResponse_(data);
+  }
   if (action === 'draw') return handleDraw_(body);
   if (action === 'drawHistory') return handleDrawHistory_();
   if (action === 'drawStatus') {

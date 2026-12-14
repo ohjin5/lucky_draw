@@ -63,6 +63,7 @@ interface AdminDashboardViewProps {
   onSimInvalidateWinner?: (roundId: string, reason: string) => void;
   onSimSaveSettings?: (next: EventSettings) => void;
   onSimReset?: () => void;
+  onNavigateLotto: () => void;
   onNavigateDraw: () => void;
   onNavigateRegister: () => void;
   onOpenQr: () => void;
@@ -91,6 +92,7 @@ export function AdminDashboardView({
   onSimInvalidateWinner,
   onSimSaveSettings,
   onSimReset,
+  onNavigateLotto,
   onNavigateDraw,
   onNavigateRegister,
   onOpenQr,
@@ -403,7 +405,11 @@ export function AdminDashboardView({
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#246BFD] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#39A5FF] whitespace-nowrap"
             >
               <Sparkles className="h-4 w-4" />
-              <span>추첨 화면 (/draw)</span>
+              <span>디지털 셔플</span>
+            </button>
+            <button type="button" onClick={onNavigateLotto}
+              className="min-h-[42px] rounded-xl bg-cyan-300 px-4 text-sm font-bold text-slate-950">
+              3D 로또
             </button>
             <button
               type="button"
