@@ -475,40 +475,30 @@ export function generateSimulationParticipants(count: number): Participant[] {
   });
 }
 
-export function createDefaultSimulationPrizes(): Prize[] {
+export function createDefaultPrizes(mode: OperationMode): Prize[] {
+  const simulation = mode === 'simulation';
+  // Draw fifth place first and save the grand prize for last.
   return [
-    {
-      id: 'SIM-PRIZE-3',
-      rank: '3등',
-      name: '[테스트] 스타벅스 기프트카드 3만원권',
-      quantity: 10,
-      order: 1,
-      drawnCount: 0,
-      remainingCount: 10,
-      status: 'ACTIVE',
-    },
-    {
-      id: 'SIM-PRIZE-2',
-      rank: '2등',
-      name: '[테스트] 백화점 상품권 10만원권',
-      quantity: 5,
-      order: 2,
-      drawnCount: 0,
-      remainingCount: 5,
-      status: 'ACTIVE',
-    },
-    {
-      id: 'SIM-PRIZE-1',
-      rank: '1등',
-      name: '[테스트] 최신형 태블릿 PC',
-      quantity: 1,
-      order: 3,
-      drawnCount: 0,
-      remainingCount: 1,
-      status: 'ACTIVE',
-      isGrandPrize: true,
-    },
-  ];
+    { place: 5, name: '핸드크림', quantity: 5 },
+    { place: 4, name: '손난로', quantity: 2 },
+    { place: 3, name: '스벅 5만원', quantity: 1 },
+    { place: 2, name: '라벨 프린터', quantity: 1 },
+    { place: 1, name: '헤어드라이어', quantity: 1 },
+  ].map<Prize>(({ place, name, quantity }, index) => ({
+    id: `${simulation ? 'SIM-' : ''}PRIZE-${place}`,
+    rank: `${place}위`,
+    name,
+    quantity,
+    order: index + 1,
+    drawnCount: 0,
+    ...(simulation ? { remainingCount: quantity } : {}),
+    status: simulation ? 'ACTIVE' : 'PENDING',
+    isGrandPrize: place === 1,
+  }));
+}
+
+export function createDefaultSimulationPrizes(): Prize[] {
+  return createDefaultPrizes('simulation');
 }
 
 function getCryptoRandomInt(maxExclusive: number): number {

@@ -1,3 +1,4 @@
+import { createDefaultPrizes } from '../src/utils/drawLogic.ts';
 import crypto from 'node:crypto';
 import type {
   DrawHistoryItem,
@@ -34,36 +35,7 @@ const DEMO_PARTICIPANTS: Participant[] = [
   { id: 'DEMO-024', number: 24, department: '외래간호팀', name: '유지민', timestamp: '2026-11-25 09:45:10' },
 ];
 
-const DEFAULT_PRIZES: Prize[] = [
-  {
-    id: 'PRIZE-3',
-    rank: '3등',
-    name: '스타벅스 기프트카드 3만원권',
-    quantity: 10,
-    order: 1,
-    drawnCount: 0,
-    status: 'PENDING',
-  },
-  {
-    id: 'PRIZE-2',
-    rank: '2등',
-    name: '백화점 상품권 10만원권',
-    quantity: 5,
-    order: 2,
-    drawnCount: 0,
-    status: 'PENDING',
-  },
-  {
-    id: 'PRIZE-1',
-    rank: '1등',
-    name: '최신형 태블릿 PC',
-    quantity: 1,
-    order: 3,
-    drawnCount: 0,
-    status: 'PENDING',
-    isGrandPrize: true,
-  },
-];
+const DEFAULT_PRIZES = createDefaultPrizes('live');
 
 export const DEFAULT_SETTINGS: EventSettings = {
   registrationClosed: false,

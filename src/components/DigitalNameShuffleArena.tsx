@@ -7,6 +7,7 @@ import {
   areAllWinnerSlotsConfirmed,
   buildSlotReelPlan,
   canChangeWinnerSlotCount,
+  clampWinnerSlotCount,
   computeDrawMetrics,
   computeSlotReelState,
   createEmptyWinnerSlots,
@@ -529,6 +530,15 @@ export function DigitalNameShuffleArena({
     },
     [phase, winnerSlots, redrawingSlotIndex]
   );
+
+  // Apply the default once per selection, preserving manual changes on refresh.
+  const configuredPrizeId = useRef('');
+  useEffect(() => {
+    const prize = prizes.find((p) => p.id === selectedPrizeId);
+    if (!prize || configuredPrizeId.current === prize.id || !canModifyBatchCount) return;
+    configuredPrizeId.current = prize.id;
+    handleSelectBatchCount(clampWinnerSlotCount(prize.quantity - prize.drawnCount));
+  }, [prizes, selectedPrizeId, canModifyBatchCount, handleSelectBatchCount]);
 
   const runSlotReelAnimation = useCallback(
     (
