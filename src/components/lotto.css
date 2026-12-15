@@ -9,35 +9,17 @@
   font: bold clamp(14px, 2.3vmin, 40px)/1.3 system-ui;
   overflow: auto;
 }
-.lotto header,
-.lotto section,
-.lotto strong,
-.lotto nav,
-.lotto button,
-.lotto footer,
-.lotto .tray {
+.lotto header, .lotto section, .lotto strong, .lotto nav,
+.lotto button, .lotto footer, .lotto .tray {
   display: flex;
   align-items: center;
   gap: 1vw;
 }
-.lotto header {
-  padding: 2vh 3vw;
-  height: 10vh;
-  justify-content: space-between;
-}
-.lotto strong {
-  font-size: 3vmin;
-  margin-right: auto;
-}
-.lotto strong svg {
-  color: #3acfff;
-}
-.lotto header span {
-  color: #67ffda;
-}
-.lotto button,
-.lotto label,
-.lotto nav {
+.lotto header { padding: 2vh 3vw; height: 10vh; justify-content: space-between; }
+.lotto strong { font-size: 3vmin; margin-right: auto; }
+.lotto strong svg { color: #3acfff; }
+.lotto header span { color: #67ffda; }
+.lotto button, .lotto label, .lotto nav {
   background: #0b2047;
   border: 1px solid #80acff70;
   border-radius: 1.4vmin;
@@ -47,24 +29,13 @@
   cursor: pointer;
   font: inherit;
 }
-.lotto button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.lotto button:hover:not(:disabled),
-.lotto button[aria-pressed='true'] {
+.lotto button:disabled { opacity: 0.45; cursor: default; }
+.lotto button:hover:not(:disabled), .lotto button[aria-pressed='true'] {
   border-color: #62eeff;
-  box-shadow:
-    0 0 14px #168cff,
-    inset 0 0 18px #097bff;
+  box-shadow: 0 0 14px #168cff, inset 0 0 18px #097bff;
 }
-.lotto section {
-  height: 88vh;
-  justify-content: center;
-  padding: 0 4vw;
-}
-.lotto aside,
-.lotto [role='dialog'] {
+.lotto section { height: 88vh; justify-content: center; padding: 0 4vw; }
+.lotto aside, .lotto [role='dialog'] {
   padding: 3vmin;
   border-radius: 3vmin;
   background: linear-gradient(135deg, #132958ee, #020c23fa);
@@ -73,234 +44,213 @@
   max-height: 86vh;
   overflow: auto;
 }
-.lotto aside {
-  width: 36vw;
-  min-width: 320px;
-}
-.lotto nav {
-  padding: 0.5vmin;
-  text-align: center;
-}
-.lotto nav > * {
-  flex: 1;
-}
-.lotto nav b,
-.lotto .go {
+.lotto aside { width: 36vw; min-width: 320px; }
+.lotto nav { padding: 0.5vmin; text-align: center; }
+.lotto nav > * { flex: 1; }
+.lotto nav b, .lotto .go {
   border-radius: 1vmin;
   background: linear-gradient(#178aff, #0344dc);
   box-shadow: inset 0 1px 3px #91eeff;
   padding: 1.5vmin;
 }
-.lotto h1 {
-  font-size: 4.8vmin;
-  font-weight: 900;
-  margin: 2vmin 0;
+.lotto h1 { font-size: 4.8vmin; font-weight: 900; margin: 2vmin 0; }
+.lotto .prizeList { max-height: 42vh; overflow: auto; }
+.lotto .prizeList button, .lotto aside > .go {
+  width: 100%; justify-content: flex-start; margin: 0.85vmin 0;
+  font-size: 2.6vmin; padding: 1.45vmin;
 }
-.lotto .prizeList {
-  max-height: 42vh;
-  overflow: auto;
-}
-.lotto .prizeList button,
-.lotto aside > .go {
-  width: 100%;
-  justify-content: flex-start;
-  margin: 0.85vmin 0;
-  font-size: 2.6vmin;
-  padding: 1.45vmin;
-}
-.lotto .prizeList b {
-  padding-right: 1vw;
-  border-right: 1px solid #7797c4;
-}
-.lotto .prizeList small {
-  margin-left: auto;
-  background: #ffffff1c;
-  border-radius: 1vmin;
-  padding: 0.2em 0.7em;
-}
-.lotto aside > .go {
-  justify-content: center;
-  font-size: 3vmin;
-  margin-top: 2vh;
-  padding: 2vh;
-}
+.lotto .prizeList b { padding-right: 1vw; border-right: 1px solid currentColor; white-space: nowrap; }
+.lotto .prizeList small { margin-left: auto; background: #ffffff1c; border-radius: 1vmin; padding: 0.2em 0.7em; white-space: nowrap; }
+/* Medal colours are supplied by LottoArena. */
+.lotto .prizeList button[style]:not(:disabled) { background: linear-gradient(110deg, #ffffff0b, #0b2047 65%); }
+.lotto .prizeList button[style][aria-pressed='true'] { box-shadow: 0 0 13px #e4d3a455, inset 0 0 12px #ffffff18; }
+.lotto aside > .go { justify-content: center; font-size: 3vmin; margin-top: 2vh; padding: 2vh; }
+/* The globe and tray share one vertical axis. Canvas flight uses actual DOM coordinates. */
 .lotto article {
-  display: grid;
-  place-items: center;
-  flex: 1;
-  text-align: center;
+  --globe-size: min(55vw, 49vh);
+  --slot-size: min(9vh, 12vw);
+  --slot-gap: 1vw;
+  display: grid; place-items: center; flex: 1; text-align: center;
+  position: relative; min-width: 0;
 }
 .lotto .globe {
   position: relative;
-  width: min(46vw, 65vh);
+  width: min(46vw, 61vh);
   aspect-ratio: 1;
   border-radius: 50%;
   background: radial-gradient(circle at 44% 38%, #447cbe40, #031127ac 60%, #95eaff);
-  box-shadow:
-    inset 0 0 2vmin #bfeaff,
-    0 0 4vmin #187cff99,
-    0 0 0 3px #c4eaff;
-  margin: 10vh 0 8vh;
+  box-shadow: inset 0 0 2vmin #bfeaff, 0 0 4vmin #187cff99, 0 0 0 3px #c4eaff;
+  margin: 2vh 0 13vh;
+  isolation: isolate;
 }
-.lotto article:has(.tray) .globe {
-  width: min(55vw, 53vh);
-  margin: 6vh 0 0;
+.lotto article:has(.tray) .globe { width: var(--globe-size); margin: 1vh 0 calc(var(--globe-size) * .22); }
+.lotto .globe canvas { position: absolute; width: 100%; height: 118%; left: 0; bottom: 0; z-index: 1; pointer-events: none; }
+/* Two separated metal supports leave a clear central exit. */
+.lotto .globe::before, .lotto .globe > b {
+  content: ''; position: absolute; top: 94%; bottom: -13%; width: 34%;
+  border-radius: 24% / 35%; pointer-events: none; z-index: 0;
+  background: linear-gradient(90deg, #23519b, #d9ecff 16%, #203766 38%, #091124 60%, #91abcd 84%, #254979);
+  border-bottom: .65vh solid #51ffff; box-shadow: 0 1vh 2vh #008cff88;
 }
-.lotto .globe canvas {
-  position: absolute;
-  width: 100%;
-  height: 118%;
-  left: 0;
-  bottom: 0;
-}
-.lotto .globe i {
-  position: absolute;
-  top: -14%;
-  left: 40%;
-  width: 20%;
-  height: 23%;
-  background: linear-gradient(90deg, #fff9, transparent 15%, #6cabff44 70%, #fff9);
-  border: 2px solid #bcdeff;
-  border-radius: 12%;
-}
-.lotto .globe:after,
-.lotto .globe:before,
-.lotto .globe b {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background:
-    radial-gradient(ellipse 10% 6% at 26% 17%, #fff9, transparent),
-    linear-gradient(115deg, transparent 15%, #ffe6 21%, transparent 25%);
+.lotto .globe::before { left: 5%; }
+.lotto .globe > b { right: 5%; }
+.lotto .globe::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; z-index: 2; pointer-events: none;
+  background: radial-gradient(ellipse 10% 6% at 26% 17%, #fff9, transparent), linear-gradient(115deg, transparent 15%, #fff5 21%, transparent 25%);
   box-shadow: inset 0 0 2vmin #ffffff8c;
 }
-.lotto .globe:before,
-.lotto .globe b {
-  inset: 92% 18% -10%;
-  border-radius: 30% / 45%;
-  background: linear-gradient(
-    90deg,
-    #23519b,
-    #fff 12%,
-    #203766 24%,
-    #091124,
-    #91abcd 79%,
-    #fff 89%,
-    #254979
-  );
-  border-bottom: 0.9vh solid #51ffff;
-  box-shadow: 0 1vh 2vh #008cff;
+.lotto .globe .lottoBottomGate {
+  position: absolute; display: block; box-sizing: border-box; pointer-events: none;
+  background: linear-gradient(90deg, #c5eaff55, #0c294b33 20%, #0c294b22 80%, #c5eaff55);
+  border: 2px solid #b9e5ff; border-radius: 12%;
+  box-shadow: inset 0 0 10px #9cdeff55, 0 0 12px #208cff44;
 }
-.lotto .globe b {
-  inset: 104% 10% -14%;
+.lotto .lottoBottomGate::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 42%; height: 5px;
+  border-radius: 4px; background: linear-gradient(90deg, #326497, #d4eaff, #326497);
+  transition: transform .18s ease, opacity .18s ease;
 }
+.lotto .globe[data-ejecting='true'] .lottoBottomGate { border-color: #8cffff; box-shadow: 0 0 18px #38dfff99, inset 0 0 12px #9cdeff55; }
+.lotto .globe[data-ejecting='true'] .lottoBottomGate::after { transform: scaleX(.05); opacity: 0; }
+/* No second CSS flight: LottoGlobe draws the selected ball on its fixed canvas. */
 .lotto .tray {
-  position: relative;
-  background: #051936ee;
-  padding: 1.6vh 3vw;
-  border: 3px solid #95eaff;
-  border-radius: 3vh;
-  box-shadow: 0 0 30px #28aaff;
+  position: relative; z-index: 2; gap: var(--slot-gap);
+  background: #051936ee; padding: 1.6vh min(3vw, 24px);
+  border: 3px solid #95eaff; border-radius: 3vh; box-shadow: 0 0 30px #28aaff;
 }
 .lottoBall {
-  display: grid;
-  place-items: center;
-  width: 7vh;
-  aspect-ratio: 1;
+  display: grid; place-items: center; flex: none; width: 7vh; aspect-ratio: 1;
   border-radius: 50%;
   background-image: radial-gradient(circle at 30% 18%, white, transparent 30%, #0001 55%, #000b);
   box-shadow: inset 0 0 5px white;
-  animation: land 0.55s ease-out;
+  container-type: inline-size;
 }
 .lottoBall b {
-  background: white;
-  color: #03102f;
-  font-size: 2vh;
-  padding: 0.45em 0.21em;
-  border-radius: 50%;
+  display: grid; place-items: center; width: 76%; aspect-ratio: 1;
+  background: #fff; color: #03102f; font-size: 2vh; padding: 0; border-radius: 50%;
+  line-height: 1.05; text-align: center;
 }
-.tray .lottoBall {
-  width: 9vh;
+.lottoBall .lottoBallName {
+  font-size: clamp(8px, 22cqi, 25px) !important;
+  white-space: normal !important; overflow-wrap: anywhere;
+  padding: 3%; box-sizing: border-box;
 }
-.lottoBall:empty {
-  background: #041835;
-  box-shadow: inset 0 0 12px #27acff;
-}
-@keyframes land {
-  from {
-    transform: translateY(-12vh) scale(0.5);
-  }
+.lotto .tray .lottoBall { width: var(--slot-size); }
+.lottoBall:empty { background: #041835; box-shadow: inset 0 0 12px #27acff; }
+.lotto .tray .lottoBall:not(:empty) { animation: lottoLand 0.5s ease-out both; }
+@keyframes lottoLand {
+  0% { transform: scale(.94); }
+  38% { transform: translateY(-3px) scale(1.07); }
+  100% { transform: none; }
 }
 .lottoCover {
-  position: fixed;
-  inset: 0;
-  background: #000b;
-  backdrop-filter: blur(7px);
-  display: grid;
-  place-items: center;
+  position: fixed; inset: 0; z-index: 10; background: #000b;
+  backdrop-filter: blur(7px); display: grid; place-items: center;
 }
-.lotto [role='dialog'] {
-  width: min(94vw, 106vh);
-  max-height: 96vh;
-  border: 2px solid #ffce65;
-  text-align: center;
-}
-.lotto [role='dialog'] h1 {
-  color: #ffe2a7;
-  margin: 0;
-}
-.lotto p {
-  margin: 1.3vh 0;
-}
+.lotto [role='dialog'] { width: min(94vw, 106vh); max-height: 96vh; border: 2px solid #ffce65; text-align: center; }
+.lotto [role='dialog'] h1 { color: #ffe2a7; margin: 0; }
+.lotto p { margin: 1.3vh 0; }
 .lotto label {
-  display: grid;
-  align-items: center;
-  grid-template-columns: 8% 13% 39% 26% 14%;
-  margin: 1vh 0;
-  font-size: 2.9vh;
-  padding: 0.75vh;
-  overflow-wrap: anywhere;
+  display: grid; align-items: center; grid-template-columns: 8% 13% 39% 26% 14%;
+  margin: 1vh 0; font-size: 2.9vh; padding: 0.75vh; overflow-wrap: anywhere;
 }
-.lotto input {
-  height: 3vh;
-  accent-color: #ffbc32;
+.lotto input { height: 3vh; accent-color: #ffbc32; }
+.lotto label:has(:checked) { color: #ffe198; background: #472900; border-color: #ffbd36; }
+.lotto footer { margin-top: 2vh; justify-content: center; }
+.lotto footer button { flex: 1; padding: 2vh 0.5vw; }
+@media (max-aspect-ratio: 1/1) {
+  .lotto section { flex-direction: column-reverse; height: auto; }
+  .lotto aside { width: 94vw; min-width: 0; }
+  .lotto header { flex-wrap: wrap; height: auto; }
+  .lotto .globe { width: min(72vw, 61vh); }
+  .lotto article { margin-bottom: 5vh; width: 100%; --globe-size: min(72vw, 49vh); --slot-size: min(12vw, 9vh); }
+  .lotto label { font-size: 3.6vw; }
+  .lottoBall { width: 10vw; }
+  .lottoBall b { font-size: 3vw; }
 }
-.lotto label:has(:checked) {
-  color: #ffe198;
-  background: #472900;
-  border-color: #ffbd36;
+@media (prefers-reduced-motion: reduce) {
+  .lotto .tray .lottoBall:not(:empty) { animation: none; }
 }
-.lotto footer {
-  margin-top: 2vh;
-  justify-content: center;
+
+/* Rotating drum: stationary supports and a clear, illuminated discharge chute.
+   The canvas flight uses x=50%, mouth y=86%, lip y=97%. */
+.lotto .globe.lottoDrum {
+  border-radius: 0; background: none; box-shadow: none; isolation: isolate;
+  width: min(53vw, 69vh); margin: 0 0 7vh;
 }
-.lotto footer button {
-  flex: 1;
-  padding: 2vh 0.5vw;
+.lotto article:has(.tray) .globe.lottoDrum { width: min(62vw, 57vh); margin: 0 0 1vh; }
+.lotto .lottoDrum canvas { width: 100%; height: 100%; inset: 0; z-index: 1; }
+.lotto .lottoDrum::after { display: none; }
+.lotto .lottoDrum::before, .lotto .lottoDrum > b {
+  top: 44%; bottom: 5%; width: 8%; border-radius: 1.4vmin;
+  border: 1px solid #789bbd;
+  background: linear-gradient(90deg,#122b4b 0%,#315476 12%,#c1d8e9 25%,#7599ba 39%,#223e60 65%,#102843 88%,#6287ae);
+  border-bottom: .45vh solid #58d9f3;
+  box-shadow: inset 0 1px 2px #e5f6ff88, 0 .6vh 1.4vh #020b1d99;
+}
+.lotto .lottoDrum::before { left: 2.5%; }
+.lotto .lottoDrum > b { right: 2.5%; }
+.lotto .lottoDrum .lottoBottomGate {
+  top: 84%; bottom: auto; left: 40%; width: 20%; height: 15%; z-index: 3;
+  border: 0; border-radius: 0 0 12% 12%;
+  background:
+    linear-gradient(90deg,#162d49 0%,#9abbd4 5%,#e8f8ff 8%,#4bbbe9 10%,#b5e9ff33 14%,transparent 23%,transparent 77%,#b5e9ff33 86%,#4bbbe9 90%,#e8f8ff 92%,#9abbd4 95%,#162d49 100%),
+    linear-gradient(180deg,#3f91c533,#09264144 45%,#87cfff22);
+  box-shadow: inset 0 0 0 1px #9dd6f477, inset 0 0 14px #74c9ff22, 0 6px 14px #0006;
+  transition: box-shadow .3s ease;
+}
+/* Machined metal collar and lower lip, leaving the centre transparent. */
+.lotto .lottoDrum .lottoBottomGate::before {
+  content: ''; position: absolute; inset: -9% -9%; pointer-events: none;
+  border: 1px solid #a3c9e4;
+  border-top: .8vmin solid #c4dfef; border-bottom: .65vmin solid #9bbbd2;
+  border-left: .45vmin solid #42678a; border-right: .45vmin solid #42678a;
+  border-radius: 12% 12% 15% 15%;
+  box-shadow: inset 0 2px 2px #fff8, 0 3px 6px #0005;
+}
+/* Split sliding shutter retracts toward both side rails. */
+.lotto .lottoDrum .lottoBottomGate::after {
+  content: ''; position: absolute; top: 14%; left: 11%; right: 11%; height: 18%;
+  border-radius: 3px; opacity: 1; transform: none;
+  background: linear-gradient(90deg,#839db6 0%,#c9e0ed 48%,#19304a 49%,#19304a 51%,#c9e0ed 52%,#839db6 100%);
+  clip-path: polygon(0 0,100% 0,100% 100%,0 100%);
+  box-shadow: 0 2px 4px #0008;
+  transition: clip-path .24s cubic-bezier(.2,.7,.25,1), opacity .24s ease;
+}
+.lotto .lottoDrum[data-ejecting='true'] .lottoBottomGate {
+  box-shadow: inset 0 0 15px #4cdbff44, 0 0 14px #45c9ff66, 0 6px 14px #0006;
+}
+.lotto .lottoDrum[data-ejecting='true'] .lottoBottomGate::after {
+  transform: none; opacity: .85;
+  clip-path: polygon(0 0,12% 0,12% 100%,88% 100%,88% 0,100% 0,100% 100%,0 100%);
+}
+/* Receiving tray: recessed wells with a subtle polished guide rail. */
+.lotto .tray {
+  border: 1px solid #82b6dc; border-top: 3px solid #b5e1f5;
+  background: linear-gradient(180deg,#315775 0%,#102a48 13%,#071a33 55%,#102b49 100%);
+  box-shadow: inset 0 2px 1px #e0f6ff66, inset 0 -3px 8px #0006, 0 5px 16px #0007, 0 0 15px #299ae533;
+}
+.lotto .tray::before {
+  content: ''; position: absolute; left: 5%; right: 5%; top: 6px; height: 2px;
+  background: linear-gradient(90deg,transparent,#9cd9f5 25%,#d6f5ff 50%,#9cd9f5 75%,transparent);
+  pointer-events: none; opacity: .65;
+}
+.lotto .tray .lottoBall:empty {
+  background: radial-gradient(circle at 50% 65%,#0d2743,#030c1f 75%);
+  box-shadow: inset 0 4px 9px #000b, inset 0 0 0 1px #4e83ae, 0 1px 0 #a6dcf366;
+}
+.lotto .tray .lottoBall:not(:empty) { animation: lottoLand .38s cubic-bezier(.2,.7,.35,1) both; }
+@keyframes lottoLand {
+  0% { transform: scale(1); }
+  28% { transform: scale(1.035,.965); }
+  60% { transform: translateY(-2px) scale(1); }
+  100% { transform: none; }
 }
 @media (max-aspect-ratio: 1/1) {
-  .lotto section {
-    flex-direction: column-reverse;
-    height: auto;
-  }
-  .lotto aside {
-    width: 94vw;
-  }
-  .lotto header {
-    flex-wrap: wrap;
-    height: auto;
-  }
-  .lotto article {
-    margin-bottom: 5vh;
-  }
-  .lotto label {
-    font-size: 3.6vw;
-  }
-  .lottoBall {
-    width: 10vw;
-  }
-  .lottoBall b {
-    font-size: 3vw;
-  }
+  .lotto .globe.lottoDrum { width: min(86vw, 65vh); }
+  .lotto article:has(.tray) .globe.lottoDrum { width: min(86vw, 53vh); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lotto .tray .lottoBall:not(:empty) { animation: none; }
+  .lotto .lottoDrum .lottoBottomGate, .lotto .lottoDrum .lottoBottomGate::after { transition: none; }
 }

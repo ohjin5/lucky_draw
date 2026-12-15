@@ -5,7 +5,7 @@ import type { DrawExecutionResult } from '../App';
 import { shuffleAudio } from '../utils/shuffleAudio';
 import { adminFetch } from '../utils/adminApi';
 import { normalizeParticipants } from '../utils/drawLogic';
-import LottoGlobe, { ballColor, digits } from './LottoGlobe';
+import LottoGlobe, { ballColor, digits, type LottoEjection } from './LottoGlobe';
 import './lotto.css';
 
 interface Props {
@@ -30,6 +30,18 @@ interface Props {
   qr: () => void;
 }
 type Slot = WinnerRecord | null;
+// Visual timing only; the server still determines every winner.
+const SINGLE_MIX_MS = 4200;
+const GROUP_MIX_MS = 3200;
+const EJECT_MS = 1000;
+const SETTLE_MS = 80;
+const FINAL_HOLD_MS = 450;
+function medal(rank: string) {
+  const n = rank.trim().match(/^([123])\s*[위등]$/)?.[1];
+  return n === '1' ? { icon: '🥇', color: '#f5cc65' } :
+    n === '2' ? { icon: '🥈', color: '#dce5ef' } :
+    n === '3' ? { icon: '🥉', color: '#e0a079' } : null;
+}
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function Ball({ winner }: { winner: Slot }) {
   return (
@@ -37,12 +49,9 @@ function Ball({ winner }: { winner: Slot }) {
       className="lottoBall"
       style={{ backgroundColor: winner ? ballColor(winner.participantNumber) : undefined }}
     >
-      {winner && <b>{digits(winner.participantNumber)}</b>}
+      {winner && <b className="lottoBallName" style={{ fontSize: winner.name.length > 4 ? '0.65em' : '0.85em', whiteSpace: 'nowrap' }}>{winner.name}</b>}
     </span>
   );
-}
-function mask(name: string) {
-  return name.slice(0, 1) + '○' + name.slice(2);
 }
 
 export default function LottoArena(p: Props) {
@@ -54,6 +63,9 @@ export default function LottoArena(p: Props) {
   const [slots, show] = useState<Slot[]>([]);
   const [marked, mark] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [ejecting, setEjecting] = useState<LottoEjection | null>(null);
+  const [drawPool, setDrawPool] = useState<Participant[] | null>(null);
+  const flightDone = useRef<{ index: number; finish: () => void } | null>(null);
   const [failure, fail] = useState('');
   const [confirmAll, confirm] = useState(false);
   const lock = useRef(false);
@@ -116,6 +128,7 @@ export default function LottoArena(p: Props) {
       shuffleAudio.unlock();
       shuffleAudio.playActivation();
     }
+    setDrawPool(available.filter((x) => !excluded.has(x.id)));
     select(target.id);
     confirm(false);
     mark([]);
@@ -140,25 +153,54 @@ export default function LottoArena(p: Props) {
           next[replace[removed++]] = null;
           show([...next]);
         }
-        let first = true;
-        for (let i = 0; i < next.length; i++) {
-          if (next[i]) continue;
-          if (!mounted.current) return;
+        const indices = next.flatMap((winner, i) => winner ? [] : [i]);
+        // Only one server draw is in flight at a time. Prepare the next result
+        // while the previous confirmed ball is travelling to its slot.
+        function requestNext() {
           pending ||= 'lotto-' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-          const [result] = await Promise.all([
-            p.draw(target.id, pending, target, [...excluded]),
-            wait(first ? 3000 : 950),
-          ]);
-          first = false;
-          if (!result.ok || !result.winnerRecord) throw Error(result.message || '추첨 실패');
-          next[i] = result.winnerRecord;
-          excluded.add(result.winnerRecord.participantId);
-          pending = '';
-          if (sound && mounted.current) shuffleAudio.playFinalLock();
-          show([...next]);
+          const requestId = pending;
+          const excludedSnapshot = [...excluded];
+          return Promise.resolve().then(() => p.draw(target.id, requestId, target, excludedSnapshot))
+            .then(result => ({ result, error: null as unknown }), error => ({ result: null, error }));
+        }
+        if (indices.length && mounted.current) {
+          let upcoming = requestNext();
+          await wait(indices.length === 1 ? SINGLE_MIX_MS : GROUP_MIX_MS);
+          for (let n = 0; n < indices.length; n++) {
+            if (!mounted.current) return;
+            const i = indices[n];
+            const response = await upcoming;
+            if (!response.result) throw response.error || Error('추첨 요청 실패');
+            const result = response.result;
+            if (!result.ok || !result.winnerRecord) throw Error(result.message || '추첨 실패');
+            const winner = result.winnerRecord;
+            // Commit the server result locally before starting the next request.
+            next[i] = winner;
+            excluded.add(winner.participantId);
+            pending = '';
+            if (!mounted.current) return;
+            if (n + 1 < indices.length) upcoming = requestNext();
+
+            await new Promise<void>((resolve) => {
+              const finish = () => {
+                window.clearTimeout(timer);
+                if (flightDone.current?.index === i) flightDone.current = null;
+                resolve();
+              };
+              // Fallback for a suspended animation frame or hidden tab.
+              const timer = window.setTimeout(finish, EJECT_MS + 350);
+              flightDone.current = { index: i, finish };
+              setEjecting({ winner, index: i, durationMs: EJECT_MS });
+            });
+            if (!mounted.current) return;
+            show([...next]);
+            setEjecting(null);
+            if (sound) shuffleAudio.playFinalLock();
+            await wait(SETTLE_MS);
+          }
+          await wait(FINAL_HOLD_MS);
         }
         retry.current = null;
-        await wait(1000);
         if (sound && mounted.current) shuffleAudio.playWinnerFanfare();
         if (mounted.current) await p.refresh();
       } catch (e) {
@@ -166,6 +208,7 @@ export default function LottoArena(p: Props) {
         fail(e instanceof Error ? e.message : '연결을 확인하세요.');
       } finally {
         lock.current = false;
+        setEjecting(null);
         setBusy(false);
       }
     }
@@ -207,7 +250,7 @@ export default function LottoArena(p: Props) {
           <aside>
             <nav>
               <button onClick={() => p.shuffle(prize?.id || '')}>디지털 셔플</button>
-              <b>3D 로또</b>
+              <b>회전식 추첨</b>
             </nav>
             <h1>경품 선택</h1>
             <div className="prizeList">
@@ -216,12 +259,13 @@ export default function LottoArena(p: Props) {
                   key={x.id}
                   disabled={x.drawnCount >= x.quantity || x.status === 'INACTIVE'}
                   aria-pressed={prize?.id === x.id}
+                  style={medal(x.rank) ? { borderColor: medal(x.rank)!.color } : undefined}
                   onClick={() => {
                     select(x.id);
                     fail('');
                   }}
                 >
-                  <b>{x.rank}</b> {x.name}
+                  <b style={medal(x.rank) ? { color: medal(x.rank)!.color } : undefined}>{medal(x.rank)?.icon} {x.rank}</b> {x.name}
                   <small>{x.quantity > x.drawnCount ? x.quantity - x.drawnCount + '명' : '완료'}</small>
                 </button>
               ))}
@@ -236,15 +280,19 @@ export default function LottoArena(p: Props) {
             )}
           </aside>
         )}
-        <article>
+        <article style={{ position: 'relative' }}>
           {!!slots.length && (
             <h1>
               {prize?.rank} {prize?.name} · {slots.filter(Boolean).length}/{slots.length}
             </h1>
           )}
           <LottoGlobe
-            people={roster.filter((x) => !x.excluded && !slots.some((w) => w?.participantId === x.id))}
+            people={(drawPool ?? available).filter((x) => !slots.some((w) => w?.participantId === x.id))}
             spinning={busy}
+            ejecting={ejecting}
+            onEjectComplete={(index) => {
+              if (flightDone.current?.index === index) flightDone.current.finish();
+            }}
           />
           {!!slots.length && (
             <div className="tray">
@@ -277,7 +325,7 @@ export default function LottoArena(p: Props) {
                     />
                     <Ball winner={w} />
                     <span>{w.department}</span>
-                    <b>{mask(w.name)}</b>
+                    <b>{w.name}</b>
                     <small>{marked.includes(i) ? '불참' : ''}</small>
                   </label>
                 ),
@@ -314,6 +362,7 @@ export default function LottoArena(p: Props) {
                     onClick={() => {
                       p.clear();
                       show([]);
+                      setDrawPool(null);
                       select('');
                       fail('');
                     }}

@@ -487,8 +487,8 @@ export function createDefaultPrizes(mode: OperationMode): Prize[] {
   return [
     { place: 5, name: '핸드크림', quantity: 5 },
     { place: 4, name: '손난로', quantity: 2 },
-    { place: 3, name: '스벅 5만원', quantity: 1 },
-    { place: 2, name: '라벨 프린터', quantity: 1 },
+    { place: 3, name: '라벨프린터기', quantity: 1 },
+    { place: 2, name: '독거미 키보드', quantity: 1 },
     { place: 1, name: '헤어드라이어', quantity: 1 },
   ].map<Prize>(({ place, name, quantity }, index) => ({
     id: `${simulation ? 'SIM-' : ''}PRIZE-${place}`,

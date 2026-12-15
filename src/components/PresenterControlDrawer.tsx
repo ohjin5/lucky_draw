@@ -81,21 +81,9 @@ interface PresenterControlDrawerProps {
   onLogout: () => Promise<void>;
 }
 
-const SPEED_OPTIONS: { value: DrawSpeedSeconds; label: string }[] = [
-  { value: 10, label: '빠르게: 10초' },
-  { value: 15, label: '기본: 15초' },
-  { value: 20, label: '긴장감: 20초' },
-  { value: 30, label: '특별 추첨: 30초' },
-];
 
 const BATCH_COUNT_OPTIONS: WinnerSlotCount[] = [1, 2, 3, 4, 5];
 
-const DRAW_GAP_OPTIONS: { value: DrawGapSeconds; label: string }[] = [
-  { value: 0.5, label: '0.5초' },
-  { value: 1, label: '1초' },
-  { value: 2, label: '2초' },
-  { value: 3, label: '3초' },
-];
 
 const SIM_PRESETS = [2, 10, 30, 100];
 const INACTIVITY_TIMEOUT_MS = 30000;
@@ -120,8 +108,6 @@ export function PresenterControlDrawer({
   batchCount,
   canChangeBatchCount,
   onSelectBatchCount,
-  drawGapSeconds,
-  onSelectDrawGap,
   onRequestSlotRedraw,
   redrawingSlotIndex,
   settings,
@@ -129,8 +115,6 @@ export function PresenterControlDrawer({
   dataConnectionError,
   drawError,
   onClearDrawError,
-  speedSeconds,
-  onSelectSpeed,
   soundMuted,
   onToggleMute,
   soundVolume,
@@ -492,47 +476,22 @@ export function PresenterControlDrawer({
               )}
             </div>
 
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-[#B7E5FF]">네임 셔플 시간</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {SPEED_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={isArenaActive}
-                    onClick={() => onSelectSpeed(opt.value)}
-                    className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                      speedSeconds === opt.value
-                        ? 'border-[#39A5FF] bg-[#246BFD]/30 text-white'
-                        : 'border-[#39A5FF]/20 bg-[#0A2345]/60 text-[#B7E5FF]/80 hover:border-[#39A5FF]/50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            {/* Fixed real-time animation settings in DigitalNameShuffleArena. */}
+            <div className="space-y-2 rounded-xl border border-[#39A5FF]/25 bg-[#0A2345]/75 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#B7E5FF]">전체 셔플 예상 시간</span>
+                <span className="font-mono-num text-sm font-bold text-[#39A5FF]">
+                  {((batchCount * (3000 + 240) + (batchCount - 1) * 250) / 1000).toFixed(2)}초
+                </span>
               </div>
-            </div>
-
-            <div>
-              <span className="mb-1.5 block text-xs font-medium text-[#B7E5FF]">순차 추첨 간격</span>
-              <div className="grid grid-cols-4 gap-1.5">
-                {DRAW_GAP_OPTIONS.map((gapOpt) => (
-                  <button
-                    key={gapOpt.value}
-                    type="button"
-                    data-testid={`draw-gap-${gapOpt.value}`}
-                    disabled={isArenaActive}
-                    onClick={() => onSelectDrawGap(gapOpt.value)}
-                    className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                      drawGapSeconds === gapOpt.value
-                        ? 'border-[#39A5FF] bg-[#246BFD]/30 text-white'
-                        : 'border-[#39A5FF]/20 bg-[#0A2345]/60 text-[#B7E5FF]/80 hover:border-[#39A5FF]/50'
-                    }`}
-                  >
-                    {gapOpt.label}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between gap-2 text-xs text-[#B7E5FF]/85">
+                <span>추첨 연출</span>
+                <span>{batchCount === 1 ? '단일 셔플' : '한 슬롯씩 순차 셔플'}</span>
               </div>
+              <p className="text-[11px] leading-relaxed text-[#B7E5FF]/65">
+                당첨자 한 명당 약 3.24초, 슬롯 사이 0.25초 간격으로 진행합니다. 서버 응답 시간은 별도이며,
+                개별 재추첨도 동일한 고속 연출을 사용합니다.
+              </p>
             </div>
 
             <div className="space-y-2.5 rounded-xl border border-[#39A5FF]/18 bg-[#0A2345]/55 p-3.5">

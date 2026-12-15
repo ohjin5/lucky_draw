@@ -75,6 +75,10 @@ interface DigitalNameShuffleArenaProps {
   onClearRestoredWinner?: () => void;
 }
 
+const FAST_REEL_MS = 3000;
+const FAST_STAGGER_MS = 250;
+const FAST_LOCK_MS = 240;
+
 interface ConfettiPiece {
   x: number;
   y: number;
@@ -227,8 +231,6 @@ export function DigitalNameShuffleArena({
   onWinnerConfirmedRef.current = onWinnerConfirmed;
   const speedSecondsRef = useRef(speedSeconds);
   speedSecondsRef.current = speedSeconds;
-  const drawGapSecondsRef = useRef(drawGapSeconds);
-  drawGapSecondsRef.current = drawGapSeconds;
   const participantsRef = useRef(participants);
   participantsRef.current = participants;
   const winnersRef = useRef(winners);
@@ -311,9 +313,6 @@ export function DigitalNameShuffleArena({
       ) || prizes[0];
     if (nextPending) {
       setSelectedPrizeId(nextPending.id);
-      if (nextPending.isGrandPrize) {
-        setSpeedSeconds(30);
-      }
     }
   }, [prizes, selectedPrizeId, winnerSlots, redrawingSlotIndex]);
 
@@ -544,131 +543,77 @@ export function DigitalNameShuffleArena({
     handleSelectBatchCount(clampWinnerSlotCount(prize.quantity - prize.drawnCount));
   }, [prizes, selectedPrizeId, canModifyBatchCount, handleSelectBatchCount]);
 
-  const runSlotReelAnimation = useCallback(
-    (
-      slotIdx: number,
-      drawCandidates: Participant[],
-      winnerRecord: WinnerRecord,
-      token: number
-    ): Promise<boolean> => {
-      return new Promise((resolve) => {
-        if (runTokenRef.current !== token) {
-          resolve(false);
-          return;
+  // Keep the existing reel-plan time domain (compatible with drawLogic),
+  // but play it on one shared, shorter real-time clock.
+  const runBatchReelAnimation = useCallback((
+    entries: { slotIdx: number; pool: Participant[]; winner: WinnerRecord }[],
+    token: number
+  ): Promise<boolean> => new Promise((resolve) => {
+    if (runTokenRef.current !== token || !entries.length) { resolve(false); return; }
+    const s = animRef.current;
+    if (s.rafId) cancelAnimationFrame(s.rafId);
+    const durationSec = speedSecondsRef.current;
+    const virtualMs = durationSec * 1000;
+    const reels = entries.map(({ slotIdx, pool, winner }, index) => {
+      const participant: Participant = pool.find(p => p.id === winner.participantId) || {
+        id: winner.participantId || `WIN-${winner.roundId}`,
+        number: winner.participantNumber || 0,
+        department: winner.department, name: winner.name, timestamp: winner.drawnAt,
+      };
+      const plan = buildSlotReelPlan(pool, participant, durationSec);
+      return { slotIdx, plan, delay: index * FAST_STAGGER_MS, lastIndex: plan.startIndex };
+    });
+    s.running = true;
+    s.elapsedMs = 0;
+    s.durationSec = durationSec;
+    s.plan = reels[0].plan;
+    s.lastPhase = 'ACTIVATION';
+    s.lastFinalSlowdown = false;
+    s.lockTriggered = false;
+    setPhase('ACTIVATION');
+    setIsFinalSlowdown(false);
+    shuffleAudio.playActivation();
+    const startTime = performance.now();
+    const endMs = FAST_REEL_MS + reels[reels.length - 1].delay;
+    const stepLoop = (now: number) => {
+      if (runTokenRef.current !== token) {
+        s.running = false; s.rafId = 0; resolve(false); return;
+      }
+      const elapsed = Math.max(0, now - startTime);
+      s.elapsedMs = elapsed;
+      for (let i = 0; i < reels.length; i++) {
+        const reel = reels[i];
+        const t = Math.max(0, Math.min(1, (elapsed - reel.delay) / FAST_REEL_MS));
+        const state = computeSlotReelState(t * virtualMs, durationSec, reel.plan);
+        reelRefs.current[reel.slotIdx]?.renderFrame(reel.plan, state);
+        // One audio/phase driver avoids five overlapping tick sounds.
+        if (i === reels.length - 1) {
+          if (state.centerIndex !== reel.lastIndex) {
+            reel.lastIndex = state.centerIndex;
+            if (state.phase === 'SHUFFLE') shuffleAudio.playShuffleTick(Math.min(1, state.velocityItemsPerSec / 18));
+            else if (state.phase === 'DECELERATION') shuffleAudio.playFinalStep(state.isFinalSlowdown);
+          }
+          if (t < 1 && state.phase !== s.lastPhase) {
+            s.lastPhase = state.phase; setPhase(state.phase);
+          }
+          if (state.isFinalSlowdown !== s.lastFinalSlowdown) {
+            s.lastFinalSlowdown = state.isFinalSlowdown; setIsFinalSlowdown(state.isFinalSlowdown);
+          }
         }
+      }
+      if (elapsed >= endMs && !s.lockTriggered) {
+        s.lockTriggered = true; shuffleAudio.playFinalLock();
+      }
+      if (elapsed >= endMs + FAST_LOCK_MS) {
+        s.running = false; s.rafId = 0; setIsFinalSlowdown(false); resolve(true); return;
+      }
+      s.rafId = requestAnimationFrame(stepLoop);
+    };
+    s.rafId = requestAnimationFrame(stepLoop);
+  }), []);
 
-        const s = animRef.current;
-        if (s.rafId) cancelAnimationFrame(s.rafId);
-
-        const durationSec = speedSecondsRef.current;
-        const winnerParticipant: Participant =
-          drawCandidates.find((c) => c.id === winnerRecord.participantId) || {
-            id: winnerRecord.participantId || `WIN-${winnerRecord.roundId}`,
-            number: winnerRecord.participantNumber || 0,
-            department: winnerRecord.department,
-            name: winnerRecord.name,
-            timestamp: winnerRecord.drawnAt,
-          };
-
-        const plan = buildSlotReelPlan(drawCandidates, winnerParticipant, durationSec);
-
-        s.running = true;
-        s.elapsedMs = 0;
-        s.durationSec = durationSec;
-        s.plan = plan;
-        s.lastCenterIndex = plan.startIndex;
-        s.lastPhase = 'ACTIVATION';
-        s.lastFinalSlowdown = false;
-        s.lockTriggered = false;
-
-        setIsFinalSlowdown(false);
-        setPhase('ACTIVATION');
-        shuffleAudio.playActivation();
-
-        const renderInitial = () => {
-          const initialState = computeSlotReelState(16, durationSec, plan);
-          reelRefs.current[slotIdx]?.renderFrame(plan, initialState);
-        };
-        requestAnimationFrame(renderInitial);
-
-        const totalMs = durationSec * 1000;
-        const lockHoldMs = 240;
-        const startTime = performance.now();
-
-        const stepLoop = (now: number) => {
-          if (runTokenRef.current !== token) {
-            s.running = false;
-            s.rafId = 0;
-            resolve(false);
-            return;
-          }
-
-          s.elapsedMs = Math.max(0, now - startTime);
-          const reelState = computeSlotReelState(
-            Math.min(s.elapsedMs, totalMs),
-            s.durationSec,
-            plan
-          );
-
-          reelRefs.current[slotIdx]?.renderFrame(plan, reelState);
-
-          if (reelState.centerIndex !== s.lastCenterIndex) {
-            s.lastCenterIndex = reelState.centerIndex;
-            if (reelState.phase === 'SHUFFLE') {
-              const speedNorm = Math.min(1, reelState.velocityItemsPerSec / 18);
-              shuffleAudio.playShuffleTick(speedNorm);
-            } else if (reelState.phase === 'DECELERATION') {
-              shuffleAudio.playFinalStep(reelState.isFinalSlowdown);
-            }
-          }
-
-          if (s.elapsedMs < totalMs && reelState.phase !== s.lastPhase) {
-            s.lastPhase = reelState.phase;
-            setPhase(reelState.phase);
-          }
-
-          if (reelState.isFinalSlowdown !== s.lastFinalSlowdown) {
-            s.lastFinalSlowdown = reelState.isFinalSlowdown;
-            setIsFinalSlowdown(reelState.isFinalSlowdown);
-          }
-
-          if (s.elapsedMs >= totalMs && !s.lockTriggered) {
-            s.lockTriggered = true;
-            shuffleAudio.playFinalLock();
-          }
-
-          if (s.elapsedMs >= totalMs + lockHoldMs) {
-            s.running = false;
-            s.rafId = 0;
-            setIsFinalSlowdown(false);
-            resolve(true);
-            return;
-          }
-
-          s.rafId = requestAnimationFrame(stepLoop);
-        };
-
-        s.rafId = requestAnimationFrame(stepLoop);
-      });
-    },
-    []
-  );
-
-  const waitWithToken = useCallback(
-    (ms: number, token: number): Promise<boolean> => {
-      return new Promise((resolve) => {
-        if (runTokenRef.current !== token) {
-          resolve(false);
-          return;
-        }
-        gapTimerRef.current = window.setTimeout(() => {
-          gapTimerRef.current = null;
-          resolve(runTokenRef.current === token);
-        }, ms);
-      });
-    },
-    []
-  );
+  const runSlotReelAnimation = useCallback((slotIdx: number, pool: Participant[], winner: WinnerRecord, token: number) =>
+    runBatchReelAnimation([{ slotIdx, pool, winner }], token), [runBatchReelAnimation]);
 
   const resolveCandidatePool = useCallback(
     (resultCandidates: Participant[] | undefined, fallbackPool: Participant[], excludeIds: Set<string>) => {
@@ -717,117 +662,80 @@ export function DigitalNameShuffleArena({
     const token = ++runTokenRef.current;
     const totalSlots = batchCount;
     const drawnWinnerIds = new Set<string>();
-    let lastConfirmedWinner: WinnerRecord | null = null;
-    let completedCount = 0;
-
+    const entries: { slotIdx: number; pool: Participant[]; winner: WinnerRecord }[] = [];
+    let batchError = '';
     setWinnerSlots(createEmptyWinnerSlots(totalSlots));
     setStartingDraw(true);
 
     try {
+      // Server requests and visual reveals remain sequential.
       for (let slotIdx = 0; slotIdx < totalSlots; slotIdx++) {
         if (runTokenRef.current !== token) return;
-
-        const requestId =
-          totalSlots === 1 &&
-          pendingRequestRef.current &&
-          pendingRequestRef.current.prizeId === targetPrize.id &&
-          pendingRequestRef.current.mode === mode
-            ? pendingRequestRef.current.requestId
-            : typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `req-${Date.now()}-${slotIdx}-${Math.random().toString(16).slice(2)}`;
-
-        if (totalSlots === 1) {
-          pendingRequestRef.current = {
-            requestId,
-            prizeId: targetPrize.id,
-            mode,
-          };
-        }
-
-        const result = await onExecuteDrawRef.current(targetPrize.id, requestId, targetPrize);
-        if (runTokenRef.current !== token) return;
-
-        if (!result.ok || !result.winnerRecord) {
-          setDrawError(result.message || '당첨자를 선정하지 못해 추첨을 진행하지 못했습니다.');
-          setActiveSlotIndex(null);
-          setPhase(completedCount > 0 ? 'WINNER' : 'READY');
-          return;
-        }
-
-        if (totalSlots === 1) {
-          pendingRequestRef.current = null;
-        }
-
-        const winnerRec = result.winnerRecord;
-        const pool = resolveCandidatePool(result.candidates, initialPoolSnapshot, drawnWinnerIds);
-        drawnWinnerIds.add(winnerRec.participantId);
-
-        setStartingDraw(false);
-        setActiveSlotIndex(slotIdx);
-        setWinnerSlots((prev) =>
-          prev.map((s) =>
-            s.slotIndex === slotIdx ? { slotIndex: slotIdx, status: 'SHUFFLING', winner: null } : s
-          )
-        );
-
-        const finished = await runSlotReelAnimation(slotIdx, pool, winnerRec, token);
-        if (!finished || runTokenRef.current !== token) return;
-
-        completedCount += 1;
-        lastConfirmedWinner = winnerRec;
-
-        setWinnerSlots((prev) =>
-          prev.map((s) =>
-            s.slotIndex === slotIdx
-              ? { slotIndex: slotIdx, status: 'CONFIRMED', winner: winnerRec }
-              : s
-          )
-        );
-        shuffleAudio.playWinnerFanfare();
-
-        if (slotIdx < totalSlots - 1) {
-          setActiveSlotIndex(null);
-          const gapMs = Math.max(300, Math.round(drawGapSecondsRef.current * 1000));
-          const okToContinue = await waitWithToken(gapMs, token);
-          if (!okToContinue || runTokenRef.current !== token) return;
+        const requestId = totalSlots === 1 && pendingRequestRef.current &&
+          pendingRequestRef.current.prizeId === targetPrize.id && pendingRequestRef.current.mode === mode
+          ? pendingRequestRef.current.requestId
+          : typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID()
+            : `req-${Date.now()}-${slotIdx}-${Math.random().toString(16).slice(2)}`;
+        if (totalSlots === 1) pendingRequestRef.current = { requestId, prizeId: targetPrize.id, mode };
+        try {
+          const result = await onExecuteDrawRef.current(targetPrize.id, requestId, targetPrize, [...drawnWinnerIds]);
+          if (runTokenRef.current !== token) return;
+          if (!result.ok || !result.winnerRecord) {
+            batchError = result.message || '당첨자를 선정하지 못했습니다.'; break;
+          }
+          if (totalSlots === 1) pendingRequestRef.current = null;
+          const winner = result.winnerRecord;
+          const pool = resolveCandidatePool(result.candidates, initialPoolSnapshot, drawnWinnerIds);
+          drawnWinnerIds.add(winner.participantId);
+          entries.push({ slotIdx, pool, winner });
+        } catch {
+          batchError = '추첨 요청 중 연결 오류가 발생했습니다. 관리자 이력을 확인해 주세요.'; break;
         }
       }
-
       if (runTokenRef.current !== token) return;
+      if (!entries.length) {
+        setDrawError(batchError || '추첨 결과가 없습니다.'); setPhase('READY'); return;
+      }
+      // Reveal one server-confirmed winner at a time; other reels stay still.
+      for (let n = 0; n < entries.length; n++) {
+        const entry = entries[n];
+        if (runTokenRef.current !== token) return;
+        setActiveSlotIndex(entry.slotIdx);
+        setWinnerSlots(prev => prev.map(slot => slot.slotIndex === entry.slotIdx
+          ? { slotIndex: slot.slotIndex, status: 'SHUFFLING', winner: null } : slot));
+        setStartingDraw(false);
+        const finished = await runSlotReelAnimation(entry.slotIdx, entry.pool, entry.winner, token);
+        if (!finished || runTokenRef.current !== token) return;
+        setWinnerSlots(prev => prev.map(slot => slot.slotIndex === entry.slotIdx
+          ? { slotIndex: slot.slotIndex, status: 'CONFIRMED', winner: entry.winner } : slot));
+        if (n + 1 < entries.length) {
+          await new Promise<void>(resolve => window.setTimeout(resolve, FAST_STAGGER_MS));
+        }
+      }
       setActiveSlotIndex(null);
       setPhase('WINNER');
+      shuffleAudio.playWinnerFanfare();
       triggerWinnerConfetti();
-
-      if (totalSlots === 1 && lastConfirmedWinner) {
-        onWinnerConfirmedRef.current?.(lastConfirmedWinner);
-      }
+      if (batchError) setDrawError(batchError);
+      if (totalSlots === 1) onWinnerConfirmedRef.current?.(entries[0].winner);
       void onDrawCompletedRef.current();
     } catch {
       if (runTokenRef.current === token) {
+        // Never hide already-confirmed server results if visual rendering fails.
+        setWinnerSlots(prev => prev.map(slot => {
+          const entry = entries.find(e => e.slotIdx === slot.slotIndex);
+          return entry ? { slotIndex: slot.slotIndex, status: 'CONFIRMED', winner: entry.winner } : slot;
+        }));
         setActiveSlotIndex(null);
-        setDrawError('추첨 실행 중 오류가 발생했습니다. 다시 시도해 주세요.');
-        setPhase(completedCount > 0 ? 'WINNER' : 'READY');
+        setDrawError('추첨 실행 중 오류가 발생했습니다. 관리자 이력을 확인해 주세요.');
+        setPhase(entries.length ? 'WINNER' : 'READY');
+        if (entries.length) void onDrawCompletedRef.current();
       }
     } finally {
-      if (runTokenRef.current === token) {
-        setStartingDraw(false);
-      }
+      if (runTokenRef.current === token) setStartingDraw(false);
     }
-  }, [
-    startingDraw,
-    activeSlotIndex,
-    redrawingSlotIndex,
-    phase,
-    metrics,
-    stopConfetti,
-    batchCount,
-    mode,
-    resolveCandidatePool,
-    runSlotReelAnimation,
-    waitWithToken,
-    triggerWinnerConfetti,
-  ]);
+  }, [startingDraw, activeSlotIndex, redrawingSlotIndex, phase, metrics, stopConfetti,
+    batchCount, mode, resolveCandidatePool, runSlotReelAnimation, triggerWinnerConfetti]);
 
   // Execute per-slot invalidation + single-slot redraw after modal confirmation
   const handleConfirmSlotRedraw = useCallback(async () => {
@@ -1057,7 +965,7 @@ export function DigitalNameShuffleArena({
         <button type="button" disabled={isArenaActive || hasConfirmedWinnerSlots(winnerSlots)}
           onClick={() => onLotto(selectedPrizeId)}
           className="fixed right-28 top-3.5 z-40 min-h-[38px] rounded-xl border border-[#B7E5FF]/35 bg-[#164A9E]/85 px-3 text-xs font-medium text-[#E0F2FF] disabled:opacity-25 sm:top-5">
-          3D 로또
+          회전식 추첨
         </button>
       )}
       {authenticated && !isFullscreen && (
