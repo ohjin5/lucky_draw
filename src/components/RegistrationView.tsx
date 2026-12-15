@@ -1,9 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, CheckCircle2, Lock, Shield, Sparkles } from 'lucide-react';
 import { validateRegistrationInput } from '../utils/drawLogic';
 import { readSafeJsonResponse } from '../utils/adminApi';
 import type { Participant } from '../types/luckyDraw';
+
+const SESSION_REGISTRATION_KEY = 'festa_2026_registration_completed';
+
+function readSessionRegistration(): 'live' | 'simulation' | null {
+  try {
+    const value = window.sessionStorage.getItem(SESSION_REGISTRATION_KEY);
+    return value === 'live' || value === 'simulation' ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 interface PublicConfig {
   registrationClosed: boolean;
@@ -35,6 +46,8 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
   const [simulationPreview, setSimulationPreview] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
+  const [sessionRegistration, setSessionRegistration] = useState(readSessionRegistration);
   const [errorMessage, setErrorMessage] = useState('');
   const [registeredInfo, setRegisteredInfo] = useState<{
     participant: Participant;
@@ -58,7 +71,12 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || submitLock.current || registeredInfo || sessionRegistration) return;
+    const previous = readSessionRegistration();
+    if (previous) {
+      setSessionRegistration(previous);
+      return;
+    }
     setErrorMessage('');
 
     const validation = validateRegistrationInput({
@@ -72,6 +90,7 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
       return;
     }
 
+    submitLock.current = true;
     setSubmitting(true);
     try {
       const res = await fetch('/api/register', {
@@ -109,6 +128,13 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
         return;
       }
 
+      const registrationMode = data.mode === 'simulation' ? 'simulation' : 'live';
+      try {
+        window.sessionStorage.setItem(SESSION_REGISTRATION_KEY, registrationMode);
+      } catch {
+        // Keep the current view locked even if browser storage is unavailable.
+      }
+      setSessionRegistration(registrationMode);
       setRegisteredInfo({
         participant: data.participant || {
           id: 'REG',
@@ -122,6 +148,7 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
     } catch {
       setErrorMessage('등록 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.');
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
@@ -183,7 +210,21 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
           {/* Right Glassmorphic Registration Card */}
           <section className="flex items-center justify-center">
             <div className="glass-panel w-full max-w-lg rounded-2xl p-6 sm:p-8">
-              {config.registrationClosed ? (
+              {sessionRegistration && !registeredInfo ? (
+                <div className="py-8 text-center" role="status">
+                  <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[#246BFD]/25 text-[#39A5FF] ring-1 ring-[#39A5FF]/50">
+                    <CheckCircle2 className="h-9 w-9" />
+                  </div>
+                  <h2 className="text-2xl font-bold text-white">행운권 등록 완료!</h2>
+                  <p className="mt-3 text-sm leading-relaxed text-[#B7E5FF]">
+                    현재 브라우저 세션에서 이미 등록을 완료하셨습니다. 행운권은 세션당 한 번만 등록할 수 있습니다.
+                  </p>
+                  {sessionRegistration === 'simulation' && (
+                    <p className="mt-3 text-xs text-amber-200/90">시뮬레이션 등록이며 실제 행운권 등록은 아닙니다.</p>
+                  )}
+                  <p className="mt-5 text-sm font-medium text-[#B7E5FF]">행운의 주인공이 되시길 바랍니다!</p>
+                </div>
+              ) : config.registrationClosed && !registeredInfo ? (
                 <div className="py-8 text-center">
                   <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-300">
                     <AlertCircle className="h-7 w-7" />
