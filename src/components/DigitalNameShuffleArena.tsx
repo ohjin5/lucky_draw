@@ -79,6 +79,11 @@ interface DigitalNameShuffleArenaProps {
 const FAST_REEL_MS = 3000;
 const FAST_STAGGER_MS = 250;
 const FAST_LOCK_MS = 240;
+// Only fifth prize uses the shorter presentation timing.
+const FIFTH_REEL_MS = 1700;
+const FIFTH_STAGGER_MS = 80;
+const FIFTH_LOCK_MS = 120;
+const isFifthPrize = (rank: string) => /^5\s*(?:위|등)?$/.test(rank.trim());
 
 interface ConfettiPiece {
   x: number;
@@ -508,6 +513,10 @@ export function DigitalNameShuffleArena({
     const s = animRef.current;
     if (s.rafId) cancelAnimationFrame(s.rafId);
     const durationSec = speedSecondsRef.current;
+    const fifth = isFifthPrize(entries[0].winner.prizeRank);
+    const reelMs = fifth ? FIFTH_REEL_MS : FAST_REEL_MS;
+    const gapMs = fifth ? FIFTH_STAGGER_MS : FAST_STAGGER_MS;
+    const lockMs = fifth ? FIFTH_LOCK_MS : FAST_LOCK_MS;
     const virtualMs = durationSec * 1000;
     const reels = entries.map(({ slotIdx, pool, winner }, index) => {
       const participant: Participant = pool.find(p => p.id === winner.participantId) || {
@@ -516,7 +525,7 @@ export function DigitalNameShuffleArena({
         department: winner.department, name: winner.name, timestamp: winner.drawnAt,
       };
       const plan = buildSlotReelPlan(pool, participant, durationSec);
-      return { slotIdx, plan, delay: index * FAST_STAGGER_MS, lastIndex: plan.startIndex };
+      return { slotIdx, plan, delay: index * gapMs, lastIndex: plan.startIndex };
     });
     s.running = true;
     s.elapsedMs = 0;
@@ -529,7 +538,7 @@ export function DigitalNameShuffleArena({
     setIsFinalSlowdown(false);
     shuffleAudio.playActivation();
     const startTime = performance.now();
-    const endMs = FAST_REEL_MS + reels[reels.length - 1].delay;
+    const endMs = reelMs + reels[reels.length - 1].delay;
     const stepLoop = (now: number) => {
       if (runTokenRef.current !== token) {
         s.running = false; s.rafId = 0; resolve(false); return;
@@ -538,7 +547,7 @@ export function DigitalNameShuffleArena({
       s.elapsedMs = elapsed;
       for (let i = 0; i < reels.length; i++) {
         const reel = reels[i];
-        const t = Math.max(0, Math.min(1, (elapsed - reel.delay) / FAST_REEL_MS));
+        const t = Math.max(0, Math.min(1, (elapsed - reel.delay) / reelMs));
         const state = computeSlotReelState(t * virtualMs, durationSec, reel.plan);
         reelRefs.current[reel.slotIdx]?.renderFrame(reel.plan, state);
         // One audio/phase driver avoids five overlapping tick sounds.
@@ -559,7 +568,7 @@ export function DigitalNameShuffleArena({
       if (elapsed >= endMs && !s.lockTriggered) {
         s.lockTriggered = true; shuffleAudio.playFinalLock();
       }
-      if (elapsed >= endMs + FAST_LOCK_MS) {
+      if (elapsed >= endMs + lockMs) {
         s.running = false; s.rafId = 0; setIsFinalSlowdown(false); resolve(true); return;
       }
       s.rafId = requestAnimationFrame(stepLoop);
@@ -592,6 +601,7 @@ export function DigitalNameShuffleArena({
     slotIdx: number, pool: Participant[], token: number,
     request: () => Promise<DrawExecutionResult>,
     onSaved: (winner: WinnerRecord) => void,
+    fifth: boolean,
   ): Promise<DrawExecutionResult> => {
     const s = animRef.current;
     if (s.rafId) cancelAnimationFrame(s.rafId);
@@ -614,6 +624,10 @@ export function DigitalNameShuffleArena({
     const items = Array.from({ length: cycle * 2 + 80 }, (_, i) => visualPool[i % visualPool.length]);
     const speed = 24;
     const rampMs = 180;
+    const reelMs = fifth ? FIFTH_REEL_MS : FAST_REEL_MS;
+    const minRollMs = fifth ? 1100 : 1950;
+    const minFinishMs = fifth ? 550 : 900;
+    const lockMs = fifth ? FIFTH_LOCK_MS : FAST_LOCK_MS;
     let frameResolve: (() => void) | undefined;
     const frames = new Promise<void>(resolve => { frameResolve = resolve; });
     const frame = (now: number) => {
@@ -626,13 +640,13 @@ export function DigitalNameShuffleArena({
           : speed * (elapsed - rampMs / 2) / 1000;
         const position = cycle + (travel % cycle);
         // A slow server extends the rolling phase, never the final winner selection.
-        if (!finalPlan && result?.ok && result.winnerRecord && elapsed >= 1950 && visualPool.length) {
+        if (!finalPlan && result?.ok && result.winnerRecord && elapsed >= minRollMs && visualPool.length) {
           const w = result.winnerRecord;
           const winner: Participant = { id: w.participantId, number: w.participantNumber || 0,
             department: w.department, name: w.name, timestamp: w.drawnAt };
           finishStart = now;
           finishPosition = position;
-          finishMs = Math.max(900, FAST_REEL_MS - elapsed);
+          finishMs = Math.max(minFinishMs, reelMs - elapsed);
           finishTarget = Math.ceil(position + speed * finishMs / 2000);
           const strip = [...items];
           strip[finishTarget] = winner;
@@ -653,7 +667,7 @@ export function DigitalNameShuffleArena({
           if (index !== lastIndex && t < 1) shuffleAudio.playFinalStep(true);
           lastIndex = index;
           if (t === 1 && !locked) { locked = true; shuffleAudio.playFinalLock(); }
-          if (now - finishStart >= finishMs + FAST_LOCK_MS) {
+          if (now - finishStart >= finishMs + lockMs) {
             s.running = false; s.rafId = 0; frameResolve?.(); return;
           }
         } else if (visualPool.length) {
@@ -707,6 +721,7 @@ export function DigitalNameShuffleArena({
     setDrawError('');
     stopConfetti();
     const targetPrize = metrics.selectedPrize!;
+    const fifth = isFifthPrize(targetPrize.rank);
     const initialPoolSnapshot = [...metrics.eligibleParticipants];
     const token = ++runTokenRef.current;
     const totalSlots = batchCount;
@@ -736,7 +751,7 @@ export function DigitalNameShuffleArena({
         const request = () => onExecuteDrawRef.current(targetPrize.id, requestId, targetPrize, [...drawnWinnerIds]);
         let result: DrawExecutionResult;
         if (mode === 'live') {
-          result = await runLiveSlot(slotIdx, pool, token, request, remember);
+          result = await runLiveSlot(slotIdx, pool, token, request, remember, fifth);
         } else {
           result = await request();
           if (runTokenRef.current !== token) return;
@@ -755,7 +770,7 @@ export function DigitalNameShuffleArena({
         const winner = result.winnerRecord;
         setWinnerSlots(prev => prev.map(slot => slot.slotIndex === slotIdx
           ? { slotIndex: slotIdx, status: 'CONFIRMED', winner } : slot));
-        if (slotIdx + 1 < totalSlots) await new Promise<void>(resolve => window.setTimeout(resolve, FAST_STAGGER_MS));
+        if (slotIdx + 1 < totalSlots) await new Promise<void>(resolve => window.setTimeout(resolve, fifth ? FIFTH_STAGGER_MS : FAST_STAGGER_MS));
       }
     } catch {
       batchError = '추첨 실행 중 오류가 발생했습니다. 관리자 이력을 확인해 주세요.';
