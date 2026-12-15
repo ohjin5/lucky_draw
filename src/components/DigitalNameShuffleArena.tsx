@@ -927,6 +927,44 @@ export function DigitalNameShuffleArena({
     activeSlotIndex !== null ||
     redrawingSlotIndex !== null;
 
+  // Audience counters reuse the existing parent refresh callback; never draw from this timer.
+  const refreshAllowed = mode === 'live' && authenticated && phase === 'READY' &&
+    !startingDraw && !isArenaActive && !panelOpen && redrawConfirmSlotIndex === null &&
+    !winnerSlots.some(slot => slot.status !== 'EMPTY');
+  const refreshState = useRef({ allowed: refreshAllowed, loading: loadingData, refresh: onRefreshData });
+  refreshState.current = { allowed: refreshAllowed, loading: loadingData, refresh: onRefreshData };
+  const refreshInFlight = useRef(false);
+  const [counterRefreshError, setCounterRefreshError] = useState(false);
+  useEffect(() => {
+    if (mode !== 'live' || !authenticated) return;
+    let disposed = false;
+    let timer: number;
+    const tick = async () => {
+      const current = refreshState.current;
+      if (!disposed && current.allowed && !current.loading && !refreshInFlight.current && !document.hidden) {
+        refreshInFlight.current = true;
+        try {
+          await current.refresh();
+          if (!disposed) setCounterRefreshError(false);
+        } catch {
+          if (!disposed) setCounterRefreshError(true);
+        } finally {
+          refreshInFlight.current = false;
+        }
+      }
+      if (!disposed) timer = window.setTimeout(tick, 5000);
+    };
+    timer = window.setTimeout(tick, 5000);
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [mode, authenticated]);
+
+  const counterConnected = serverHealthy && !dataConnectionError && !counterRefreshError;
+  const registeredCount = metrics.totalParticipants;
+  const eligibleCount = metrics.eligibleCount;
+  const counterStatus = mode === 'simulation' ? '시뮬레이션' :
+    !counterConnected ? '연결 확인 필요' : loadingData ? '갱신 중' :
+    !refreshAllowed ? '갱신 대기' : settings.registrationClosed ? '등록 마감' : 'LIVE · 자동 갱신';
+
   const firstConfirmedWinner = winnerSlots.find((s) => s.status === 'CONFIRMED' && s.winner)?.winner;
   const allConfirmed = areAllWinnerSlotsConfirmed(winnerSlots);
 
@@ -1022,6 +1060,41 @@ export function DigitalNameShuffleArena({
 
         {/* TOP: Event Name + Main Title */}
         <header className="relative z-10 flex min-h-[10vh] flex-col items-center justify-center pt-12 text-center sm:pt-0">
+          {/* Audience-facing registration counters; no personal data is shown. */}
+          <style>{`
+            @keyframes festa-count-change {
+              from { opacity: .55; transform: translateY(3px); color: #86efff; }
+              to { opacity: 1; transform: translateY(0); }
+            }
+            .festa-count-change { animation: festa-count-change .45s ease-out both; }
+            @media (prefers-reduced-motion: reduce) {
+              .festa-count-change { animation: none; }
+            }
+          `}</style>
+          <div data-testid="audience-participant-status"
+            className="order-last mt-3 w-full max-w-[240px] rounded-2xl border border-[#8FD4FF]/40 bg-[#09285A]/80 px-4 py-3 text-left shadow-[0_8px_28px_rgba(6,24,64,0.35)] 2xl:absolute 2xl:left-0 2xl:top-0 2xl:mt-0">
+            <div className="flex items-center gap-2 text-[11px] font-bold tracking-wide text-[#C4EAFF]">
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${mode === 'simulation' ? 'bg-sky-300' : !counterConnected ? 'bg-amber-300' : refreshAllowed && !settings.registrationClosed ? 'bg-emerald-300 motion-safe:animate-pulse' : 'bg-slate-300'}`} />
+              <span>참가 현황</span>
+              <span className="ml-auto text-[10px] font-medium tracking-normal">{counterStatus}</span>
+            </div>
+            <div className="mt-2 grid grid-cols-2 divide-x divide-[#B7E5FF]/20">
+              <div className="pr-3">
+                <div className="text-xs font-medium text-[#B7E5FF]">전체 등록</div>
+                <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+                  <span key={`registered-${registeredCount}`} data-testid="audience-total-participants" className="festa-count-change font-mono-num text-3xl font-extrabold tabular-nums leading-none text-white">{registeredCount.toLocaleString('ko-KR')}</span>
+                  <span className="text-xs text-[#C4EAFF]">명</span>
+                </div>
+              </div>
+              <div className="pl-3">
+                <div className="text-xs font-medium text-[#B7E5FF]">추첨 가능</div>
+                <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+                  <span key={`eligible-${eligibleCount}`} data-testid="audience-eligible-participants" className="festa-count-change font-mono-num text-3xl font-extrabold tabular-nums leading-none text-[#86EFFF]">{eligibleCount.toLocaleString('ko-KR')}</span>
+                  <span className="text-xs text-[#C4EAFF]">명</span>
+                </div>
+              </div>
+            </div>
+          </div>
           <div className="font-display text-xs font-semibold tracking-[0.24em] text-[#C4EAFF] sm:text-base sm:tracking-[0.28em] lg:text-lg">
             2026 INFORMATION SECURITY FESTA
           </div>
