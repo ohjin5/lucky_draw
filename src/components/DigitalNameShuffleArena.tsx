@@ -81,7 +81,8 @@ const FAST_STAGGER_MS = 250;
 const FAST_LOCK_MS = 240;
 // Only fifth prize uses the shorter presentation timing.
 const FIFTH_REEL_MS = 1700;
-const FIFTH_STAGGER_MS = 80;
+const FIFTH_FOLLOWUP_REEL_MS = 1200;
+const FIFTH_STAGGER_MS = 50;
 const FIFTH_LOCK_MS = 120;
 const isFifthPrize = (rank: string) => /^5\s*(?:위|등)?$/.test(rank.trim());
 
@@ -514,7 +515,7 @@ export function DigitalNameShuffleArena({
     if (s.rafId) cancelAnimationFrame(s.rafId);
     const durationSec = speedSecondsRef.current;
     const fifth = isFifthPrize(entries[0].winner.prizeRank);
-    const reelMs = fifth ? FIFTH_REEL_MS : FAST_REEL_MS;
+    const reelMs = fifth ? (entries[0].slotIdx === 0 ? FIFTH_REEL_MS : FIFTH_FOLLOWUP_REEL_MS) : FAST_REEL_MS;
     const gapMs = fifth ? FIFTH_STAGGER_MS : FAST_STAGGER_MS;
     const lockMs = fifth ? FIFTH_LOCK_MS : FAST_LOCK_MS;
     const virtualMs = durationSec * 1000;
@@ -624,9 +625,9 @@ export function DigitalNameShuffleArena({
     const items = Array.from({ length: cycle * 2 + 80 }, (_, i) => visualPool[i % visualPool.length]);
     const speed = 24;
     const rampMs = 180;
-    const reelMs = fifth ? FIFTH_REEL_MS : FAST_REEL_MS;
-    const minRollMs = fifth ? 1100 : 1950;
-    const minFinishMs = fifth ? 550 : 900;
+    const reelMs = fifth ? (slotIdx === 0 ? FIFTH_REEL_MS : FIFTH_FOLLOWUP_REEL_MS) : FAST_REEL_MS;
+    const minRollMs = fifth ? (slotIdx === 0 ? 1100 : 750) : 1950;
+    const minFinishMs = fifth ? (slotIdx === 0 ? 550 : 450) : 900;
     const lockMs = fifth ? FIFTH_LOCK_MS : FAST_LOCK_MS;
     let frameResolve: (() => void) | undefined;
     const frames = new Promise<void>(resolve => { frameResolve = resolve; });
@@ -1365,12 +1366,6 @@ export function DigitalNameShuffleArena({
                             data-testid="winner-reveal-stage"
                             className="flex w-full flex-col items-center justify-center space-y-3 px-6"
                           >
-                            <div className="font-display text-base font-extrabold tracking-[0.2em] text-[#B7E5FF] sm:text-xl">
-                              <span className="font-mono-num mr-2 text-[#56B8FF]">
-                                {slotNumberLabel}
-                              </span>
-                              CONGRATULATIONS!
-                            </div>
                             <div
                               data-testid="winner-department"
                               className={`max-w-full text-balance break-words font-bold text-[#E6F4FF] ${getSingleWinnerDeptSizeClass(
