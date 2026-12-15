@@ -1060,30 +1060,28 @@ export function DigitalNameShuffleArena({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [redrawConfirmSlotIndex]);
 
-  // Keyboard Space/Enter trigger on READY stage when panel and dialogs are closed
+  // Presentation remote: next-slide keys trigger the same guarded draw as the lever.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
       if (panelOpen || document.querySelector('[role="dialog"]')) return;
-      if (e.key !== ' ' && e.key !== 'Enter') return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'SELECT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'BUTTON' ||
-          target.tagName === 'A')
-      ) {
-        return;
-      }
-      if (phase === 'READY' && metrics.canStartDraw && !startingDraw) {
+      const remoteNext = e.key === 'PageDown' || e.key === 'ArrowRight';
+      if (!remoteNext && e.key !== ' ' && e.key !== 'Enter') return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.isContentEditable || target?.closest('input, select, textarea, [role="textbox"]')) return;
+      // A presenter key works even if the previous click left a button focused.
+      // Space/Enter retain native button and link behavior.
+      if (!remoteNext && target?.closest('button, a')) return;
+      if (remoteNext) e.preventDefault();
+      if (phase === 'READY' && metrics.canStartDraw && !startingDraw &&
+          activeSlotIndex === null && redrawingSlotIndex === null && !animRef.current.running) {
         e.preventDefault();
         void handleStartDraw();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStartDraw, metrics.canStartDraw, panelOpen, phase, startingDraw]);
+  }, [handleStartDraw, metrics.canStartDraw, panelOpen, phase, startingDraw, activeSlotIndex, redrawingSlotIndex]);
 
   const handleToggleRegClosed = async () => {
     if (togglingRegClosed) return;
