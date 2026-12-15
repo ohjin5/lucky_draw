@@ -51,7 +51,7 @@ import type {
 } from './types/luckyDraw';
 
 function resolvePathToView(pathname: string): AppViewMode {
-  if (pathname.startsWith('/draw')) return 'draw';
+  if (pathname === '/lotto' || pathname === '/lotto/' || pathname.startsWith('/draw')) return 'draw';
   if (pathname.startsWith('/admin')) return 'admin';
   return 'register';
 }
@@ -85,9 +85,9 @@ export default function App() {
     isDevHashPathname(window.location.pathname)
   );
 
-  const [lotto, setLotto] = useState(false);
+  const [lotto, setLotto] = useState(() => /^\/lotto\/?$/.test(window.location.pathname));
+  const [entryPrize, setEntryPrize] = useState('');
   const [mode, setMode] = useState<OperationMode>('simulation');
-  const [modeInitialized, setModeInitialized] = useState(false);
   const [showLiveConfirmModal, setShowLiveConfirmModal] = useState(false);
   const [capabilities, setCapabilities] = useState<SystemCapabilities>({
     appsScriptUrlConfigured: true,
@@ -206,19 +206,23 @@ export default function App() {
     setRestoredWinner(null);
   }, []);
 
-  const navigate = useCallback((view: AppViewMode) => {
-    const targetPath = view === 'draw' ? '/draw' : view === 'admin' ? '/admin' : '/';
+  const navigate = useCallback((view: AppViewMode, useLotto = lotto, prizeId = '') => {
+    const targetPath = view === 'draw' ? (useLotto ? '/lotto' : '/draw') : view === 'admin' ? '/admin' : '/';
+    setLotto(useLotto);
+    setEntryPrize(prizeId);
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
     }
     setRequestedView(view);
-  }, []);
+  }, [lotto]);
 
   useEffect(() => {
     const onPop = () => {
       if (import.meta.env.DEV && __IS_DEV_SERVER__) {
         setShowDevHashTool(isDevHashPathname(window.location.pathname));
       }
+      setLotto(/^\/lotto\/?$/.test(window.location.pathname));
+      setEntryPrize('');
       setRequestedView(resolvePathToView(window.location.pathname));
     };
     window.addEventListener('popstate', onPop);
@@ -289,17 +293,8 @@ export default function App() {
     if (!authState.authenticated) return;
     setLoadingLiveData(true);
     try {
-      void adminFetch('/api/admin/status')
-        .then(async (statusRes) => {
-          const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
-          if (statusRes.ok && capParsed.isJson && capParsed.data) {
-            setCapabilities(capParsed.data);
-          }
-        })
-        .catch(() => {
-          // ignore non-blocking status probe failure
-        });
-
+      // The authenticated dashboard already probes health. Avoid another parallel
+      // drawStatus request while reading participants, history and status.
       const [pRes, dsRes, prRes, hRes, sRes] = await Promise.all([
         adminFetch('/api/admin/participants?mode=live'),
         adminFetch('/api/admin/draw/status?mode=live'),
@@ -319,58 +314,33 @@ export default function App() {
         readSafeJsonResponse<ParticipantsResponse>(pRes),
         readSafeJsonResponse<DrawStatusResponse>(dsRes),
         readSafeJsonResponse<{ prizes?: Prize[] }>(prRes),
-        readSafeJsonResponse<{ winners?: WinnerRecord[]; history?: DrawHistoryItem[]; sheetsConnected?: boolean }>(hRes),
+        readSafeJsonResponse<{ winners?: WinnerRecord[]; history?: DrawHistoryItem[]; message?: string; sheetsConnected?: boolean }>(hRes),
         readSafeJsonResponse<{ settings?: EventSettings }>(sRes),
       ]);
 
-      let participantsFetchError = '';
-      let fetchedParticipantsCount = 0;
-      if (pRes.ok && pParsed.isJson && pParsed.data) {
-        const pData = pParsed.data;
-        if (pData.success === false) {
-          setLiveParticipants([]);
-          setLiveStats({ totalResponses: 0, validCount: 0, duplicateCount: 0 });
-          participantsFetchError = pData.message || '참가자 데이터를 불러오지 못했습니다.';
-        } else {
-          const normalized = normalizeParticipants(pData.participants || []);
-          fetchedParticipantsCount = pData.validCount || normalized.length;
-          setLiveParticipants(normalized);
-          setLiveStats({
-            totalResponses: pData.totalResponses || normalized.length,
-            validCount: fetchedParticipantsCount,
-            duplicateCount: pData.duplicateCount || 0,
-          });
-        }
-      } else {
-        participantsFetchError =
-          (pParsed.isJson && pParsed.data?.message) ||
-          'Google Apps Script 참가자 명단 조회에 실패했습니다.';
-        setLiveParticipants([]);
-        setLiveStats({ totalResponses: 0, validCount: 0, duplicateCount: 0 });
+      // Do not overwrite a known-good snapshot with zeros on an upstream failure.
+      const historyOk = hRes.ok && hParsed.data?.sheetsConnected === true &&
+        Array.isArray(hParsed.data.winners) && Array.isArray(hParsed.data.history);
+      if (!pRes.ok || !pParsed.data?.success || !Array.isArray(pParsed.data.participants) ||
+          !historyOk || !dsRes.ok || !dsParsed.data?.success) {
+        const message = (!pRes.ok && pParsed.data?.message) ||
+          (!historyOk && hParsed.data?.message) || (!dsRes.ok && dsParsed.data?.message);
+        setLiveConnectionError(message || '실제 참가자 또는 당첨 이력을 확인할 수 없습니다.');
+        setLiveDrawCounts(prev => ({ ...prev, serverHealthy: false }));
+        return;
       }
-
-      let dsData: DrawStatusResponse | null = null;
-      let dsError = '';
-      if (dsRes.ok && dsParsed.isJson && dsParsed.data) {
-        dsData = dsParsed.data;
-        if (dsData.success === false) {
-          dsError = dsData.message || '추첨 상태(drawStatus) 조회에 실패했습니다.';
-        }
-      } else {
-        dsError =
-          (dsParsed.isJson && dsParsed.data?.message) ||
-          '추첨 서버(drawStatus)와 연결할 수 없습니다.';
-      }
-
-      let nextWinners: WinnerRecord[] = [];
-      if (hRes.ok && hParsed.isJson && hParsed.data) {
-        nextWinners = Array.isArray(hParsed.data.winners) ? hParsed.data.winners : [];
-        setLiveHistory(Array.isArray(hParsed.data.history) ? hParsed.data.history : []);
-      }
-
-      if (dsData && Array.isArray(dsData.winners) && dsData.winners.length > 0) {
-        nextWinners = dsData.winners;
-      }
+      const pData = pParsed.data;
+      const normalized = normalizeParticipants(pData.participants);
+      const fetchedParticipantsCount = pData.validCount ?? normalized.length;
+      setLiveParticipants(normalized);
+      setLiveStats({
+        totalResponses: pData.totalResponses ?? normalized.length,
+        validCount: fetchedParticipantsCount,
+        duplicateCount: pData.duplicateCount ?? 0,
+      });
+      const dsData = dsParsed.data;
+      const nextWinners = hParsed.data!.winners!;
+      setLiveHistory(hParsed.data!.history!);
       setLiveWinners(nextWinners);
       setRestoredWinner((prev) => {
         if (!prev) return null;
@@ -419,18 +389,12 @@ export default function App() {
             ? dsData.eligibleCount
             : null;
 
-      const hasServerStatus = Boolean(dsRes.ok && dsData?.success !== false);
-      const effectiveError =
-        dsError ||
-        (!hRes.ok || !hParsed.data || hParsed.data.sheetsConnected === false ? '당첨 이력을 확인할 수 없습니다.' : '') ||
-        (participantsFetchError && serverAvail === null ? participantsFetchError : '');
-
-      setLiveConnectionError(effectiveError);
+      setLiveConnectionError('');
       setLiveDrawCounts({
         totalParticipants: serverTotal,
         availableCount: serverAvail,
         activeWinners: serverActive,
-        serverHealthy: hasServerStatus && !effectiveError,
+        serverHealthy: true,
       });
 
       if (sRes.ok && sParsed.isJson && sParsed.data?.settings) {
@@ -452,10 +416,9 @@ export default function App() {
 
   // Always initialize in 'simulation' mode on first load, refresh, and re-login
   useEffect(() => {
-    if (!authState.authenticated || modeInitialized) return;
+    if (!authState.authenticated) return;
     let cancelled = false;
     setMode('simulation');
-    setModeInitialized(true);
     void adminFetch('/api/admin/status')
       .then(async (statusRes) => {
         const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
@@ -467,7 +430,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authState.authenticated, modeInitialized]);
+  }, [authState.authenticated]);
 
   const handleOpenAdminFromRegister = () => {
     if (authState.authenticated) {
@@ -508,7 +471,6 @@ export default function App() {
       clearPersistedWinner();
       setShowLiveConfirmModal(false);
       setMode('simulation');
-      setModeInitialized(false);
       setAuthState((s) => ({ ...s, authenticated: false }));
       navigate('register');
     }
@@ -524,7 +486,6 @@ export default function App() {
     clearPersistedWinner();
     setLiveConnectionError('');
     setMode('simulation');
-    setModeInitialized(true);
   };
 
   const handleConfirmLiveMode = useCallback(() => {
@@ -532,7 +493,6 @@ export default function App() {
     clearPersistedWinner();
     setLiveConnectionError('');
     setMode('live');
-    setModeInitialized(true);
     void loadLiveData();
   }, [clearPersistedWinner, loadLiveData]);
 
@@ -897,13 +857,15 @@ export default function App() {
             loading={mode === 'live' && loadingLiveData} error={activeConnectionError}
             draw={handleExecuteDraw} invalidate={handleInvalidateWinner}
             refresh={handleRefreshData} clear={clearPersistedWinner}
-            admin={() => navigate('admin')} shuffle={() => setLotto(false)}
+            admin={() => navigate('admin')} initialPrizeId={entryPrize} shuffle={id => navigate('draw', false, id)}
             qr={() => setShowQrModal(true)} />
         </Suspense>
       )}
       {effectiveView === 'draw' && !lotto && (
         <Suspense fallback={null}>
           <DigitalNameShuffleArena
+            initialPrizeId={entryPrize}
+            onLotto={id => navigate('draw', true, id)}
             mode={mode}
             onChangeMode={handleModeChange}
             authenticated={authState.authenticated}
@@ -969,8 +931,8 @@ export default function App() {
             onSimInvalidateWinner={handleSimInvalidateWinner}
             onSimSaveSettings={handleSimSaveSettings}
             onSimReset={handleResetSimulation}
-            onNavigateDraw={() => { setLotto(false); navigate('draw'); }}
-            onNavigateLotto={() => { setLotto(true); navigate('draw'); }}
+            onNavigateDraw={id => navigate('draw', false, id)}
+            onNavigateLotto={id => navigate('draw', true, id)}
             onNavigateRegister={() => navigate('register')}
             onOpenQr={() => setShowQrModal(true)}
             onLogout={handleLogout}

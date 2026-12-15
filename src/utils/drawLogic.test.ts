@@ -532,7 +532,7 @@ test('multi-slot helpers create 1..5 slots, lock count changes during/after draw
 
 test('computeDrawMetrics validates batchCount against remaining prize quantity and eligible pool', () => {
   const participants = generateSimulationParticipants(4);
-  const prizes = createDefaultSimulationPrizes(); // SIM-PRIZE-3 qty=10, SIM-PRIZE-2 qty=5, SIM-PRIZE-1 qty=1
+  const prizes = createDefaultSimulationPrizes(); // SIM-PRIZE-5 qty=5, SIM-PRIZE-4 qty=2, SIM-PRIZE-1 qty=1
 
   const tooManyForPrize = computeDrawMetrics({
     participants,
@@ -550,7 +550,7 @@ test('computeDrawMetrics validates batchCount against remaining prize quantity a
     participants, // 4 eligible
     winners: [],
     prizes,
-    selectedPrizeId: 'SIM-PRIZE-3', // remaining 10
+    selectedPrizeId: 'SIM-PRIZE-5', // remaining 5
     allowDuplicateWinners: false,
     batchCount: 5,
     mode: 'simulation',
@@ -562,7 +562,7 @@ test('computeDrawMetrics validates batchCount against remaining prize quantity a
     participants, // 4 eligible
     winners: [],
     prizes,
-    selectedPrizeId: 'SIM-PRIZE-3',
+    selectedPrizeId: 'SIM-PRIZE-5',
     allowDuplicateWinners: false,
     batchCount: 3,
     mode: 'simulation',
@@ -579,7 +579,7 @@ test('sequential 3-winner simulation draw picks 3 distinct winners and supports 
   for (let i = 0; i < 3; i++) {
     const res = executeBrowserSimulationDraw({
       requestId: `seq-${i}`,
-      prizeId: 'SIM-PRIZE-3',
+      prizeId: 'SIM-PRIZE-5',
       participants,
       prizes,
       winners,
@@ -603,11 +603,11 @@ test('sequential 3-winner simulation draw picks 3 distinct winners and supports 
     w.roundId === middleWinner.roundId ? { ...w, status: 'INVALIDATED' as const } : w
   );
   const reconciledPrizes = reconcilePrizesWithWinners(prizes, invalidatedWinners);
-  assert.equal(reconciledPrizes.find((p) => p.id === 'SIM-PRIZE-3')?.drawnCount, 2);
+  assert.equal(reconciledPrizes.find((p) => p.id === 'SIM-PRIZE-5')?.drawnCount, 2);
 
   const redrawRes = executeBrowserSimulationDraw({
     requestId: 'seq-redraw-1',
-    prizeId: 'SIM-PRIZE-3',
+    prizeId: 'SIM-PRIZE-5',
     participants,
     prizes: reconciledPrizes,
     winners: invalidatedWinners,
@@ -632,7 +632,7 @@ test('absentee exclusion prevents invalidated winner from being redrawn in singl
   for (let i = 0; i < 3; i++) {
     const res = executeBrowserSimulationDraw({
       requestId: `absent-seq-${i}`,
-      prizeId: 'SIM-PRIZE-3',
+      prizeId: 'SIM-PRIZE-5',
       participants,
       prizes,
       winners,
@@ -657,7 +657,7 @@ test('absentee exclusion prevents invalidated winner from being redrawn in singl
 
   const redrawRes = executeBrowserSimulationDraw({
     requestId: 'absent-redraw-1',
-    prizeId: 'SIM-PRIZE-3',
+    prizeId: 'SIM-PRIZE-5',
     participants: updatedParticipants,
     prizes: reconciledPrizes,
     winners: invalidatedWinners,

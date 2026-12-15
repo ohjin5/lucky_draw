@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   callAppsScriptPost,
   checkAppsScriptHealth,
+  connectionFlags,
   getAppsScriptSecret,
 } from './appsScriptClient.ts';
 import {
@@ -377,22 +378,25 @@ export function createApiApp(): express.Express {
     const secretConfigured = getAppsScriptSecret().length > 0;
     const health = await checkAppsScriptHealth();
     let drawSupported = false;
+    let statusText = health.statusText;
 
     if (secretConfigured && health.reachable) {
       const probe = await callAppsScriptPost('drawStatus', {});
       drawSupported = probe.ok;
+      if (!probe.ok) statusText = probe.code;
     }
 
     const authStatus = getAuthStatus();
     res.json({
-      appsScriptUrlConfigured: true,
+      appsScriptUrlConfigured: connectionFlags().urlValid,
+      connection: connectionFlags(),
       appsScriptSecretConfigured: secretConfigured,
-      appsScriptReachable: health.reachable,
+      appsScriptReachable: health.reachable && (!secretConfigured || drawSupported),
       appsScriptDrawSupported: drawSupported,
-      appsScriptStatusText: health.statusText,
+      appsScriptStatusText: statusText,
       authConfigured: !authStatus.needsFirstRunSetup,
       needsFirstRunSetup: authStatus.needsFirstRunSetup,
-      mode: secretConfigured && health.reachable ? 'live' : 'simulation',
+      mode: drawSupported ? 'live' : 'simulation',
     });
   });
 
@@ -517,15 +521,6 @@ export function createApiApp(): express.Express {
     }>('drawStatus', {});
 
     if (!statusRes.ok) {
-      if (statusRes.code === 'UNKNOWN_ACTION' || statusRes.code === 'INVALID_JSON_RESPONSE') {
-        res.json({
-          success: true,
-          mode: 'live',
-          drawStatusSupported: false,
-          registrationClosed: getSettings().registrationClosed,
-        });
-        return;
-      }
       res.status(502).json({
         success: false,
         mode: 'live',
@@ -655,7 +650,7 @@ export function createApiApp(): express.Express {
 
   app.get('/api/admin/draw/history', requireAdminAuth, async (req, res) => {
     const mode = (req.query.mode as OperationMode) || 'live';
-    if (mode === 'live' && getAppsScriptSecret().length > 0) {
+    if (mode === 'live') {
       const apiRes = await callAppsScriptPost<{
         winners?: unknown[];
         history?: unknown[];
@@ -691,14 +686,9 @@ export function createApiApp(): express.Express {
         });
         return;
       }
-      res.json({
-        success: true,
-        mode: 'live',
-        sheetsConnected: false,
-        code: apiRes.code,
-        message: 'Apps Script에 drawHistory 액션이 아직 배포되지 않았습니다.',
-        winners: [],
-        history: [],
+      res.status(apiRes.code === 'API_SECRET_NOT_CONFIGURED' ? 503 : 502).json({
+        success: false, mode: 'live', sheetsConnected: false,
+        code: apiRes.code, message: apiRes.message,
       });
       return;
     }
@@ -795,7 +785,7 @@ export function createApiApp(): express.Express {
 
       if (!drawRes.ok || !rawWinnerObj) {
         const notImplemented =
-          drawRes.code === 'UNKNOWN_ACTION' || drawRes.code === 'INVALID_JSON_RESPONSE';
+          drawRes.code === 'UNKNOWN_ACTION';
         res.status(notImplemented ? 501 : 502).json({
           success: false,
           code: notImplemented ? 'APPS_SCRIPT_DRAW_NOT_IMPLEMENTED' : drawRes.code,

@@ -32,6 +32,8 @@ import type {
 } from '../types/luckyDraw';
 
 interface DigitalNameShuffleArenaProps {
+  initialPrizeId: string;
+  onLotto: (id: string) => void;
   mode: OperationMode;
   onChangeMode: (mode: OperationMode) => void;
   authenticated: boolean;
@@ -149,6 +151,8 @@ function getMultiSlotTextClasses(
 }
 
 export function DigitalNameShuffleArena({
+  initialPrizeId,
+  onLotto,
   mode,
   onChangeMode,
   authenticated,
@@ -190,7 +194,7 @@ export function DigitalNameShuffleArena({
   const [speedSeconds, setSpeedSeconds] = useState<DrawSpeedSeconds>(15);
   const [drawGapSeconds, setDrawGapSeconds] = useState<DrawGapSeconds>(1);
   const [batchCount, setBatchCount] = useState<WinnerSlotCount>(1);
-  const [selectedPrizeId, setSelectedPrizeId] = useState<string>('');
+  const [selectedPrizeId, setSelectedPrizeId] = useState<string>(initialPrizeId);
   const [togglingRegClosed, setTogglingRegClosed] = useState(false);
 
   const [soundMuted, setSoundMuted] = useState(false);
@@ -1049,7 +1053,13 @@ export function DigitalNameShuffleArena({
       onPointerDown={() => shuffleAudio.unlock()}
       className="relative z-10 flex min-h-screen w-full flex-col overflow-hidden bg-gradient-to-br from-[#0F2E6A]/90 via-[#174CA6]/82 to-[#0D2B63]/92 text-white"
     >
-      {/* Subtle Top-Right Admin Settings Trigger */}
+      {authenticated && !isFullscreen && !panelOpen && (
+        <button type="button" disabled={isArenaActive || hasConfirmedWinnerSlots(winnerSlots)}
+          onClick={() => onLotto(selectedPrizeId)}
+          className="fixed right-28 top-3.5 z-40 min-h-[38px] rounded-xl border border-[#B7E5FF]/35 bg-[#164A9E]/85 px-3 text-xs font-medium text-[#E0F2FF] disabled:opacity-25 sm:top-5">
+          3D 로또
+        </button>
+      )}
       {authenticated && !isFullscreen && (
         <button
           type="button"

@@ -529,7 +529,7 @@ test('Vercel draw/invalidate and draw/execute handle live Apps Script secret mis
       },
       preParsedBody: {
         requestId: 'REQ-SIM-REDRAW-TEST-1',
-        prizeId: 'PRIZE-3',
+        prizeId: 'PRIZE-5',
         mode: 'simulation',
       },
     });
@@ -565,3 +565,60 @@ test('Vercel draw/invalidate and draw/execute handle live Apps Script secret mis
   }
 });
 
+
+test('live Google redirects, authentication failures, HTTP and invalid payloads through Vercel', async () => {
+  const {signSessionToken} = await import('./auth.ts');
+  const saved = {...process.env};
+  const original = globalThis.fetch;
+  const warn = console.warn;
+  const logs: unknown[][]=[];
+  const marker = crypto.randomUUID();
+  try {
+    process.env.LUCKY_DRAW_API_SECRET = marker;
+    process.env.LUCKY_DRAW_API_URL = 'https://script.google.com/macros/s/test/exec';
+    process.env.ADMIN_SESSION_SECRET = crypto.randomUUID();
+    const headers = {authorization:'Bearer '+signSessionToken()};
+    let mode='ok';
+    console.warn=(...args)=>{logs.push(args)};
+    globalThis.fetch=async (url,options)=>{
+      if (String(url).startsWith('http://127.0.0.1:')) return original(url,options);
+      if (String(url).startsWith('https://script.google.com/')) {
+        const body=JSON.parse(String(options?.body));
+        if (body.token!==marker) throw Error('missing test marker');
+        if(mode==='login') return Response.redirect('https://accounts.google.com/login',302);
+        if(mode==='denied') return Response.json({success:false,code:'UNAUTHORIZED',message:marker});
+        if(mode==='html') return new Response('<html>'+marker+'</html>');
+        if(mode==='invalid') return Response.json({success:true});
+        if(mode==='http') return new Response(marker,{status:500});
+        return Response.redirect('https://script.googleusercontent.com/macros/echo?op='+body.action,302);
+      }
+      if(options?.body || options?.method!=='GET') throw Error('token forwarding');
+      return Response.json(String(url).endsWith('participants')?
+        {success:true,participants:[{id:'p1',name:'테스트',department:'팀',number:1}]}:
+        {success:true,winners:[],history:[]});
+    };
+    for(const action of ['participants','draw/history']){
+      const path='/api/index?__vercel_path=admin/'+action+'&mode=live';
+      mode='ok';
+      const response=await invokeOverHttp(indexHandler,{path,headers});
+      assert.equal(response.status,200);
+      if(action==='participants')assert.equal(response.json?.validCount,1);
+      else assert.equal(response.json?.sheetsConnected,true);
+      for(const [failure,code] of Object.entries({login:'LOGIN_REQUIRED',denied:'UNAUTHORIZED',html:'HTML_RESPONSE',invalid:'INVALID_RESPONSE',http:'UPSTREAM_HTTP'})){
+        mode=failure;
+        const failed=await invokeOverHttp(indexHandler,{path,headers});
+        assert.equal(failed.status,502);
+        assert.equal(failed.json?.code,code);
+        assert.ok(!failed.text.includes(marker));
+      }
+    }
+    assert.equal(logs.length,10);
+    assert.ok(!JSON.stringify(logs).includes(marker));
+  } finally {
+    globalThis.fetch=original;
+    console.warn=warn;
+    for(const key of ['LUCKY_DRAW_API_URL','LUCKY_DRAW_API_SECRET','ADMIN_SESSION_SECRET']){
+      if(saved[key]===undefined)delete process.env[key];else process.env[key]=saved[key];
+    }
+  }
+});

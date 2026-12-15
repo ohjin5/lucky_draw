@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readSafeJsonResponse } from './adminApi';
+import { readSafeJsonResponse } from './adminApi.ts';
 
 test('readSafeJsonResponse parses valid JSON response cleanly', async () => {
   const res = new Response(JSON.stringify({ success: true, authenticated: true }), {

@@ -63,8 +63,8 @@ interface AdminDashboardViewProps {
   onSimInvalidateWinner?: (roundId: string, reason: string) => void;
   onSimSaveSettings?: (next: EventSettings) => void;
   onSimReset?: () => void;
-  onNavigateLotto: () => void;
-  onNavigateDraw: () => void;
+  onNavigateLotto: (prizeId?: string) => void;
+  onNavigateDraw: (prizeId?: string) => void;
   onNavigateRegister: () => void;
   onOpenQr: () => void;
   onLogout: () => Promise<void>;
@@ -401,13 +401,13 @@ export function AdminDashboardView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onNavigateDraw}
+              onClick={() => onNavigateDraw()}
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#246BFD] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#39A5FF] whitespace-nowrap"
             >
               <Sparkles className="h-4 w-4" />
               <span>디지털 셔플</span>
             </button>
-            <button type="button" onClick={onNavigateLotto}
+            <button type="button" onClick={() => onNavigateLotto()}
               className="min-h-[42px] rounded-xl bg-cyan-300 px-4 text-sm font-bold text-slate-950">
               3D 로또
             </button>
@@ -462,7 +462,7 @@ export function AdminDashboardView({
                 <span>
                   Code.gs 추첨 API:{' '}
                   <strong className={capabilities.appsScriptDrawSupported ? 'text-emerald-300' : 'text-amber-300'}>
-                    {capabilities.appsScriptDrawSupported ? '배포됨 (draw/drawHistory 지원)' : '미배포 (등록·조회만 지원)'}
+                    {capabilities.appsScriptDrawSupported ? '추첨 상태 조회 성공' : '추첨 상태 확인 필요'}
                   </strong>
                 </span>
               </div>
@@ -815,10 +815,14 @@ export function AdminDashboardView({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={onNavigateDraw}
+                      onClick={() => onNavigateDraw(p.id)}
                       className="min-h-[38px] rounded-xl bg-[#246BFD] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#39A5FF]"
                     >
-                      추첨 화면 이동
+                      디지털 셔플
+                    </button>
+                    <button type="button" onClick={() => onNavigateLotto(p.id)}
+                      className="min-h-[38px] rounded-xl bg-cyan-300 px-3.5 py-1.5 text-xs font-semibold text-slate-950">
+                      3D 로또
                     </button>
                     <button
                       type="button"

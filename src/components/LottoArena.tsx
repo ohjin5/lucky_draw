@@ -25,7 +25,8 @@ interface Props {
   refresh: () => Promise<void>;
   clear: () => void;
   admin: () => void;
-  shuffle: () => void;
+  initialPrizeId: string;
+  shuffle: (id: string) => void;
   qr: () => void;
 }
 type Slot = WinnerRecord | null;
@@ -46,7 +47,7 @@ function mask(name: string) {
 
 export default function LottoArena(p: Props) {
   const live = p.mode === 'live';
-  const [selected, select] = useState('');
+  const [selected, select] = useState(p.initialPrizeId);
   const [roster, setRoster] = useState(p.participants);
   const [sound, setSound] = useState(true);
   const [offline, setOffline] = useState(false);
@@ -171,7 +172,7 @@ export default function LottoArena(p: Props) {
     void run();
   }
   const ready =
-    !!prize && remaining > 0 && !p.loading && !offline && !p.error && available.length >= remaining;
+    !!prize && prize.status !== 'INACTIVE' && remaining > 0 && !p.loading && !offline && !p.error && available.length >= remaining;
   return (
     <main className="lotto">
       <header>
@@ -205,7 +206,7 @@ export default function LottoArena(p: Props) {
         {!slots.length && (
           <aside>
             <nav>
-              <button onClick={p.shuffle}>디지털 셔플</button>
+              <button onClick={() => p.shuffle(prize?.id || '')}>디지털 셔플</button>
               <b>3D 로또</b>
             </nav>
             <h1>경품 선택</h1>

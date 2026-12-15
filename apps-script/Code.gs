@@ -26,7 +26,7 @@ function getApiSecret_() {
 }
 
 function verifyToken_(token) {
-  var expected = getApiSecret_();
+  var expected = String(getApiSecret_()).trim();
   return Boolean(expected) && token === expected;
 }
 
@@ -84,7 +84,8 @@ function readValidParticipants_() {
 
   for (var i = 1; i < values.length; i++) {
     var row = values[i];
-    var ts = row[0] ? Utilities.formatDate(new Date(row[0]), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss') : '';
+    var stamp = row[0] ? new Date(row[0]) : null;
+    var ts = stamp && !isNaN(stamp.getTime()) ? Utilities.formatDate(stamp, 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss') : '';
     var dept = String(row[1] || '').trim();
     var name = String(row[2] || '').trim();
     if (!dept || !name) continue;
@@ -386,6 +387,19 @@ function registerParticipant_(body) {
 }
 
 function doPost(e) {
+  try {
+    return dispatchPost_(e);
+  } catch (err) {
+    // No request bodies, field values, URLs or exception text in responses or logs.
+    var message = String(err && err.message || '');
+    var code = /quota|too many times/i.test(message) ? 'QUOTA' :
+      /spreadsheet|sheet|permission/i.test(message) ? 'SHEET_ERROR' : 'SCRIPT_ERROR';
+    console.warn('lucky_draw_failure ' + code);
+    return jsonResponse_({success:false, code:code});
+  }
+}
+
+function dispatchPost_(e) {
   var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
   if (!verifyToken_(body.token)) {
     return jsonResponse_({ success: false, code: 'UNAUTHORIZED', message: 'Invalid API token' });
