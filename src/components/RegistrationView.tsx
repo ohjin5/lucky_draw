@@ -126,14 +126,6 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
     }
   };
 
-  const handleResetForm = () => {
-    setDepartment('');
-    setName('');
-    setAgreed(false);
-    setErrorMessage('');
-    setRegisteredInfo(null);
-  };
-
   return (
     <div className="relative z-10 flex min-h-screen flex-col">
       {/* Top Bar: Clean 2-zone alignment */}
@@ -260,13 +252,6 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
                     </p>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={handleResetForm}
-                    className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#39A5FF]/30 bg-white/5 px-5 py-2.5 text-sm font-medium text-[#B7E5FF] transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-[#39A5FF]"
-                  >
-                    다른 참가자 등록하기
-                  </button>
                 </motion.div>
               ) : (
                 <form onSubmit={handleSubmit} noValidate className="space-y-5">
@@ -316,7 +301,7 @@ export function RegistrationView({ onOpenAdmin }: RegistrationViewProps) {
                       maxLength={60}
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
-                      placeholder="예: 정보보호팀, 간호본부, 의료정보실"
+                      placeholder="예: 정보보호팀, 인사팀, 간호행정교육팀"
                       className="w-full min-h-[48px] rounded-xl border border-[#39A5FF]/25 bg-[#06152E]/80 px-4 text-base text-white placeholder:text-slate-400/80 transition-all focus:border-[#39A5FF] focus:outline-none focus:ring-2 focus:ring-[#39A5FF]/35"
                     />
                   </div>
