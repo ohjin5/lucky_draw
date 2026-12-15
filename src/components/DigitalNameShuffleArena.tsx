@@ -99,60 +99,13 @@ function getSingleWinnerDeptSizeClass(dept: string): string {
   return 'text-2xl sm:text-3xl xl:text-4xl';
 }
 
-function getMultiSlotTextClasses(
-  slotCount: WinnerSlotCount,
-  dept: string,
-  name: string
-): { dept: string; name: string } {
-  const deptLen = dept.trim().length;
-  const nameLen = name.trim().length;
-
-  if (slotCount === 2) {
-    return {
-      dept:
-        deptLen >= 16
-          ? 'text-sm sm:text-base xl:text-lg'
-          : 'text-base sm:text-lg xl:text-xl',
-      name:
-        nameLen >= 8
-          ? 'text-2xl sm:text-3xl xl:text-4xl'
-          : 'text-3xl sm:text-4xl xl:text-[2.85rem]',
-    };
-  }
-  if (slotCount === 3) {
-    return {
-      dept:
-        deptLen >= 16
-          ? 'text-xs sm:text-sm xl:text-base'
-          : 'text-sm sm:text-base xl:text-lg',
-      name:
-        nameLen >= 8
-          ? 'text-xl sm:text-2xl xl:text-3xl'
-          : 'text-2xl sm:text-3xl xl:text-[2.2rem]',
-    };
-  }
-  if (slotCount === 4) {
-    return {
-      dept:
-        deptLen >= 16
-          ? 'text-[11px] sm:text-xs xl:text-sm'
-          : 'text-xs sm:text-sm xl:text-base',
-      name:
-        nameLen >= 8
-          ? 'text-lg sm:text-xl xl:text-2xl'
-          : 'text-xl sm:text-2xl xl:text-[1.75rem]',
-    };
-  }
-  return {
-    dept:
-      deptLen >= 16
-        ? 'text-[11px] sm:text-xs xl:text-sm'
-        : 'text-xs sm:text-sm xl:text-[0.95rem]',
-    name:
-      nameLen >= 8
-        ? 'text-base sm:text-lg xl:text-xl'
-        : 'text-lg sm:text-xl xl:text-[1.48rem]',
-  };
+// Match the reward headline size; fit unusually long names inside the available row.
+function getMultiSlotFontSize(department: string, name: string): string {
+  const measure = (value: string) => Array.from(value.trim()).reduce(
+    (width, char) => width + (/^[\x00-\x7F]$/.test(char) ? 0.65 : 1), 0
+  );
+  const units = Math.max(1, measure(department) + measure(name) + 0.8);
+  return `max(0.85rem, min(clamp(1.65rem, 2.65vw, 2.9rem), ${Math.min(100, 96 / units).toFixed(3)}cqi))`;
 }
 
 export function DigitalNameShuffleArena({
@@ -294,6 +247,7 @@ export function DigitalNameShuffleArena({
   useEffect(() => {
     if (prizes.length === 0) return;
     if (
+      startingDraw ||
       animRef.current.running ||
       redrawingSlotIndex !== null ||
       hasConfirmedWinnerSlots(winnerSlots)
@@ -315,7 +269,7 @@ export function DigitalNameShuffleArena({
     if (nextPending) {
       setSelectedPrizeId(nextPending.id);
     }
-  }, [prizes, selectedPrizeId, winnerSlots, redrawingSlotIndex]);
+  }, [prizes, selectedPrizeId, winnerSlots, redrawingSlotIndex, startingDraw]);
 
   const metrics = useMemo(
     () =>
@@ -632,44 +586,136 @@ export function DigitalNameShuffleArena({
     []
   );
 
+  // The waiting reel is visual only. No local participant is ever selected as a winner.
+  // Once the server confirms a winner, decelerate from the current reel position.
+  const runLiveSlot = useCallback(async (
+    slotIdx: number, pool: Participant[], token: number,
+    request: () => Promise<DrawExecutionResult>,
+    onSaved: (winner: WinnerRecord) => void,
+  ): Promise<DrawExecutionResult> => {
+    const s = animRef.current;
+    if (s.rafId) cancelAnimationFrame(s.rafId);
+    s.running = true;
+    setPhase('ACTIVATION');
+    setIsFinalSlowdown(false);
+    shuffleAudio.playActivation();
+    const started = performance.now();
+    let result: DrawExecutionResult | undefined;
+    let finishStart = 0;
+    let finishPosition = 0;
+    let finishTarget = 0;
+    let finishMs = 0;
+    let finalPlan: SlotReelPlan | null = null;
+    let lastIndex = -1;
+    let locked = false;
+    const visualPool = pool.length ? pool : [];
+    // Repeat the visual strip to keep the reel moving without a final lock.
+    const cycle = Math.max(60, Math.ceil(60 / Math.max(1, visualPool.length)) * visualPool.length);
+    const items = Array.from({ length: cycle * 2 + 80 }, (_, i) => visualPool[i % visualPool.length]);
+    const speed = 24;
+    const rampMs = 180;
+    let frameResolve: (() => void) | undefined;
+    const frames = new Promise<void>(resolve => { frameResolve = resolve; });
+    const frame = (now: number) => {
+      if (runTokenRef.current !== token || (result && (!result.ok || !result.winnerRecord))) {
+        s.running = false; s.rafId = 0; frameResolve?.(); return;
+      }
+      try {
+        const elapsed = Math.max(0, now - started);
+        const travel = elapsed < rampMs ? speed * elapsed * elapsed / (2 * rampMs * 1000)
+          : speed * (elapsed - rampMs / 2) / 1000;
+        const position = cycle + (travel % cycle);
+        // A slow server extends the rolling phase, never the final winner selection.
+        if (!finalPlan && result?.ok && result.winnerRecord && elapsed >= 1950 && visualPool.length) {
+          const w = result.winnerRecord;
+          const winner: Participant = { id: w.participantId, number: w.participantNumber || 0,
+            department: w.department, name: w.name, timestamp: w.drawnAt };
+          finishStart = now;
+          finishPosition = position;
+          finishMs = Math.max(900, FAST_REEL_MS - elapsed);
+          finishTarget = Math.ceil(position + speed * finishMs / 2000);
+          const strip = [...items];
+          strip[finishTarget] = winner;
+          finalPlan = { items: strip, startIndex: Math.floor(position), targetIndex: finishTarget,
+            totalCandidates: visualPool.length, winner };
+          setPhase('DECELERATION');
+          setIsFinalSlowdown(true);
+        }
+        if (finalPlan) {
+          const t = Math.min(1, (now - finishStart) / finishMs);
+          const pos = finishPosition + (finishTarget - finishPosition) * (1 - (1 - t) ** 2);
+          const index = Math.round(pos);
+          reelRefs.current[slotIdx]?.renderFrame(finalPlan, {
+            phase: t === 1 ? 'WINNER' : 'DECELERATION', progress: t, position: pos,
+            centerIndex: index, velocityItemsPerSec: 2 * (finishTarget - finishPosition) * (1 - t) * 1000 / finishMs,
+            motionBlurPx: 2 * (1 - t), isFinalSlowdown: true,
+          });
+          if (index !== lastIndex && t < 1) shuffleAudio.playFinalStep(true);
+          lastIndex = index;
+          if (t === 1 && !locked) { locked = true; shuffleAudio.playFinalLock(); }
+          if (now - finishStart >= finishMs + FAST_LOCK_MS) {
+            s.running = false; s.rafId = 0; frameResolve?.(); return;
+          }
+        } else if (visualPool.length) {
+          const index = Math.round(position);
+          const velocity = speed * Math.min(1, elapsed / rampMs);
+          const plan: SlotReelPlan = { items, startIndex: cycle, targetIndex: cycle * 2,
+            totalCandidates: visualPool.length, winner: visualPool[0] };
+          reelRefs.current[slotIdx]?.renderFrame(plan, {
+            phase: 'SHUFFLE', progress: 0.3, position, centerIndex: index,
+            velocityItemsPerSec: velocity, motionBlurPx: 3, isFinalSlowdown: false,
+          });
+          if (elapsed >= rampMs && s.lastPhase !== 'SHUFFLE') {
+            s.lastPhase = 'SHUFFLE'; setPhase('SHUFFLE');
+          }
+          if (index !== lastIndex) shuffleAudio.playShuffleTick(0.75);
+          lastIndex = index;
+        } else if (result?.ok && result.winnerRecord) {
+          // An empty/stale local preview list must not prevent a saved result from being shown.
+          s.running = false; s.rafId = 0; frameResolve?.(); return;
+        }
+        s.rafId = requestAnimationFrame(frame);
+      } catch {
+        // A rendering failure cannot cancel or repeat a server-side draw.
+        s.running = false; s.rafId = 0; frameResolve?.();
+      }
+    };
+    s.lastPhase = 'ACTIVATION';
+    s.rafId = requestAnimationFrame(frame);
+    try {
+      result = await request();
+      if (result.ok && result.winnerRecord) onSaved(result.winnerRecord);
+    } catch {
+      result = { ok: false, message: '추첨 요청 중 연결 오류가 발생했습니다. 관리자 이력을 확인해 주세요.' };
+    }
+    if (runTokenRef.current !== token) return result;
+    await frames;
+    setIsFinalSlowdown(false);
+    return result;
+  }, []);
+
   const handleStartDraw = useCallback(async () => {
     shuffleAudio.unlock();
     setPanelOpen(false);
-
-    if (
-      startingDraw ||
-      animRef.current.running ||
-      activeSlotIndex !== null ||
-      redrawingSlotIndex !== null ||
-      phase !== 'READY' ||
-      !metrics.canStartDraw
-    ) {
-      if (
-        metrics.disabledReason &&
-        !startingDraw &&
-        !animRef.current.running &&
-        phase === 'READY'
-      ) {
+    if (startingDraw || animRef.current.running || activeSlotIndex !== null ||
+        redrawingSlotIndex !== null || phase !== 'READY' || !metrics.canStartDraw) {
+      if (metrics.disabledReason && !startingDraw && !animRef.current.running && phase === 'READY') {
         setDrawError(metrics.disabledReason);
       }
       return;
     }
-
     setDrawError('');
     stopConfetti();
-
     const targetPrize = metrics.selectedPrize!;
     const initialPoolSnapshot = [...metrics.eligibleParticipants];
     const token = ++runTokenRef.current;
     const totalSlots = batchCount;
     const drawnWinnerIds = new Set<string>();
-    const entries: { slotIdx: number; pool: Participant[]; winner: WinnerRecord }[] = [];
+    const saved = new Map<number, WinnerRecord>();
     let batchError = '';
     setWinnerSlots(createEmptyWinnerSlots(totalSlots));
     setStartingDraw(true);
-
     try {
-      // Server requests and visual reveals remain sequential.
       for (let slotIdx = 0; slotIdx < totalSlots; slotIdx++) {
         if (runTokenRef.current !== token) return;
         const requestId = totalSlots === 1 && pendingRequestRef.current &&
@@ -678,65 +724,70 @@ export function DigitalNameShuffleArena({
           : typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID()
             : `req-${Date.now()}-${slotIdx}-${Math.random().toString(16).slice(2)}`;
         if (totalSlots === 1) pendingRequestRef.current = { requestId, prizeId: targetPrize.id, mode };
-        try {
-          const result = await onExecuteDrawRef.current(targetPrize.id, requestId, targetPrize, [...drawnWinnerIds]);
-          if (runTokenRef.current !== token) return;
-          if (!result.ok || !result.winnerRecord) {
-            batchError = result.message || '당첨자를 선정하지 못했습니다.'; break;
-          }
-          if (totalSlots === 1) pendingRequestRef.current = null;
-          const winner = result.winnerRecord;
-          const pool = resolveCandidatePool(result.candidates, initialPoolSnapshot, drawnWinnerIds);
+        const pool = initialPoolSnapshot.filter(p => !drawnWinnerIds.has(p.id));
+        setActiveSlotIndex(slotIdx);
+        setWinnerSlots(prev => prev.map(slot => slot.slotIndex === slotIdx
+          ? { slotIndex: slotIdx, status: 'SHUFFLING', winner: null } : slot));
+        const remember = (winner: WinnerRecord) => {
+          saved.set(slotIdx, winner);
           drawnWinnerIds.add(winner.participantId);
-          entries.push({ slotIdx, pool, winner });
-        } catch {
-          batchError = '추첨 요청 중 연결 오류가 발생했습니다. 관리자 이력을 확인해 주세요.'; break;
+          if (totalSlots === 1) pendingRequestRef.current = null;
+        };
+        const request = () => onExecuteDrawRef.current(targetPrize.id, requestId, targetPrize, [...drawnWinnerIds]);
+        let result: DrawExecutionResult;
+        if (mode === 'live') {
+          result = await runLiveSlot(slotIdx, pool, token, request, remember);
+        } else {
+          result = await request();
+          if (runTokenRef.current !== token) return;
+          if (result.ok && result.winnerRecord) {
+            const reelPool = resolveCandidatePool(result.candidates, pool, drawnWinnerIds);
+            remember(result.winnerRecord);
+            const finished = await runSlotReelAnimation(slotIdx, reelPool, result.winnerRecord, token);
+            if (!finished || runTokenRef.current !== token) return;
+          }
         }
-      }
-      if (runTokenRef.current !== token) return;
-      if (!entries.length) {
-        setDrawError(batchError || '추첨 결과가 없습니다.'); setPhase('READY'); return;
-      }
-      // Reveal one server-confirmed winner at a time; other reels stay still.
-      for (let n = 0; n < entries.length; n++) {
-        const entry = entries[n];
         if (runTokenRef.current !== token) return;
-        setActiveSlotIndex(entry.slotIdx);
-        setWinnerSlots(prev => prev.map(slot => slot.slotIndex === entry.slotIdx
-          ? { slotIndex: slot.slotIndex, status: 'SHUFFLING', winner: null } : slot));
-        setStartingDraw(false);
-        const finished = await runSlotReelAnimation(entry.slotIdx, entry.pool, entry.winner, token);
-        if (!finished || runTokenRef.current !== token) return;
-        setWinnerSlots(prev => prev.map(slot => slot.slotIndex === entry.slotIdx
-          ? { slotIndex: slot.slotIndex, status: 'CONFIRMED', winner: entry.winner } : slot));
-        if (n + 1 < entries.length) {
-          await new Promise<void>(resolve => window.setTimeout(resolve, FAST_STAGGER_MS));
+        if (!result.ok || !result.winnerRecord) {
+          batchError = result.message || '당첨자를 선정하지 못했습니다.';
+          break;
         }
+        const winner = result.winnerRecord;
+        setWinnerSlots(prev => prev.map(slot => slot.slotIndex === slotIdx
+          ? { slotIndex: slotIdx, status: 'CONFIRMED', winner } : slot));
+        if (slotIdx + 1 < totalSlots) await new Promise<void>(resolve => window.setTimeout(resolve, FAST_STAGGER_MS));
       }
-      setActiveSlotIndex(null);
-      setPhase('WINNER');
-      shuffleAudio.playWinnerFanfare();
-      triggerWinnerConfetti();
-      if (batchError) setDrawError(batchError);
-      if (totalSlots === 1) onWinnerConfirmedRef.current?.(entries[0].winner);
-      void onDrawCompletedRef.current();
     } catch {
-      if (runTokenRef.current === token) {
-        // Never hide already-confirmed server results if visual rendering fails.
-        setWinnerSlots(prev => prev.map(slot => {
-          const entry = entries.find(e => e.slotIdx === slot.slotIndex);
-          return entry ? { slotIndex: slot.slotIndex, status: 'CONFIRMED', winner: entry.winner } : slot;
-        }));
-        setActiveSlotIndex(null);
-        setDrawError('추첨 실행 중 오류가 발생했습니다. 관리자 이력을 확인해 주세요.');
-        setPhase(entries.length ? 'WINNER' : 'READY');
-        if (entries.length) void onDrawCompletedRef.current();
-      }
+      batchError = '추첨 실행 중 오류가 발생했습니다. 관리자 이력을 확인해 주세요.';
     } finally {
-      if (runTokenRef.current === token) setStartingDraw(false);
+      if (runTokenRef.current === token) {
+        if (animRef.current.rafId) cancelAnimationFrame(animRef.current.rafId);
+        animRef.current.rafId = 0;
+        animRef.current.running = false;
+        setIsFinalSlowdown(false);
+        setActiveSlotIndex(null);
+        setWinnerSlots(prev => prev.map(slot => {
+          const winner = saved.get(slot.slotIndex);
+          return winner ? { slotIndex: slot.slotIndex, status: 'CONFIRMED', winner }
+            : { slotIndex: slot.slotIndex, status: 'EMPTY', winner: null };
+        }));
+        setPhase(saved.size ? 'WINNER' : 'READY');
+        if (saved.size) {
+          shuffleAudio.playWinnerFanfare();
+          triggerWinnerConfetti();
+          const winner = saved.get(0);
+          if (totalSlots === 1 && winner) onWinnerConfirmedRef.current?.(winner);
+        }
+        if (batchError) setDrawError(batchError + (mode === 'live' ? ' 다시 추첨하기 전에 관리자 당첨 이력을 확인해 주세요.' : ''));
+        // Refresh even after a failed live response, since a write may have succeeded upstream.
+        if (mode === 'live' || saved.size) {
+          try { await onDrawCompletedRef.current(); } catch { /* existing error UI handles refresh failures */ }
+        }
+        if (runTokenRef.current === token) setStartingDraw(false);
+      }
     }
   }, [startingDraw, activeSlotIndex, redrawingSlotIndex, phase, metrics, stopConfetti,
-    batchCount, mode, resolveCandidatePool, runSlotReelAnimation, triggerWinnerConfetti]);
+    batchCount, mode, resolveCandidatePool, runSlotReelAnimation, runLiveSlot, triggerWinnerConfetti]);
 
   // Execute per-slot invalidation + single-slot redraw after modal confirmation
   const handleConfirmSlotRedraw = useCallback(async () => {
@@ -924,6 +975,7 @@ export function DigitalNameShuffleArena({
   };
 
   const isArenaActive =
+    startingDraw ||
     (phase !== 'READY' && phase !== 'WINNER') ||
     activeSlotIndex !== null ||
     redrawingSlotIndex !== null;
@@ -1328,9 +1380,6 @@ export function DigitalNameShuffleArena({
                   // 2..5 Split Rows inside the single WINNER card
                   const rowMinHeightClass =
                     batchCount <= 3 ? 'min-h-[104px] md:min-h-0' : 'min-h-[86px] md:min-h-0';
-                  const sizeClasses = slot.winner
-                    ? getMultiSlotTextClasses(batchCount, slot.winner.department, slot.winner.name)
-                    : { dept: 'text-xs', name: 'text-2xl' };
 
                   return (
                     <div
@@ -1443,23 +1492,29 @@ export function DigitalNameShuffleArena({
                         </div>
                       )}
 
-                      {/* CONFIRMED Winner Display */}
+                      {/* CONFIRMED Winner Display — department and name on one horizontal line */}
                       {isConfirmedSlot && slot.winner && (
                         <div
                           data-testid={`winner-slot-confirmed-${slot.slotIndex}`}
-                          className="relative z-10 flex w-full flex-col items-center justify-center px-14 py-1.5 text-center sm:px-16"
+                          className="relative z-10 w-full px-12 py-1.5 text-center sm:px-14"
+                          style={{ containerType: 'inline-size' }}
                         >
                           <div
-                            data-testid={`winner-slot-department-${slot.slotIndex}`}
-                            className={`max-w-full text-balance break-words font-semibold leading-tight text-[#D7EEFF] ${sizeClasses.dept}`}
+                            className="flex w-full flex-wrap items-baseline justify-center font-extrabold leading-tight tracking-tight"
+                            style={{ fontSize: getMultiSlotFontSize(slot.winner.department, slot.winner.name), columnGap: '0.35em', rowGap: '0.1em' }}
                           >
-                            {slot.winner.department}
-                          </div>
-                          <div
-                            data-testid={`winner-slot-name-${slot.slotIndex}`}
-                            className={`max-w-full break-words font-extrabold leading-[1.08] tracking-tight text-white drop-shadow-[0_3px_16px_rgba(86,184,255,0.55)] ${sizeClasses.name}`}
-                          >
-                            {slot.winner.name}
+                            <span
+                              data-testid={`winner-slot-department-${slot.slotIndex}`}
+                              className="min-w-0 max-w-full break-all text-[#E6F4FF]"
+                            >
+                              {slot.winner.department}
+                            </span>
+                            <span
+                              data-testid={`winner-slot-name-${slot.slotIndex}`}
+                              className="min-w-0 max-w-full break-all text-white drop-shadow-[0_3px_16px_rgba(86,184,255,0.55)]"
+                            >
+                              {slot.winner.name}
+                            </span>
                           </div>
                         </div>
                       )}
@@ -1478,6 +1533,7 @@ export function DigitalNameShuffleArena({
               type="button"
               data-testid="next-draw-button"
               onClick={() => resetToReady(true)}
+              disabled={startingDraw}
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#B7E5FF]/40 bg-[#246BFD] px-7 py-2.5 text-sm font-bold text-white shadow-[0_10px_28px_-8px_rgba(36,107,253,0.9)] transition-all hover:bg-[#39A5FF] focus-visible:outline-2 focus-visible:outline-white"
             >
               <RotateCcw className="h-4 w-4" />
