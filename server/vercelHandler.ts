@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { apiApp } from './app.ts';
+import { apiApp } from './app.js';
 
 export interface VercelRequestLike extends IncomingMessage {
   body?: unknown;

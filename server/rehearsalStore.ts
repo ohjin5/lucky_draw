@@ -1,4 +1,4 @@
-import { createDefaultPrizes } from '../src/utils/drawLogic.ts';
+import { createDefaultPrizes } from '../src/utils/drawLogic.js';
 import crypto from 'node:crypto';
 import type {
   DrawHistoryItem,
@@ -6,7 +6,7 @@ import type {
   Participant,
   Prize,
   WinnerRecord,
-} from '../src/types/luckyDraw.ts';
+} from '../src/types/luckyDraw.js';
 
 const DEMO_PARTICIPANTS: Participant[] = [
   { id: 'DEMO-001', number: 1, department: '정보보호팀', name: '김보안', timestamp: '2026-11-25 09:05:12' },

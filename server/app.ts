@@ -7,7 +7,7 @@ import {
   checkAppsScriptHealth,
   connectionFlags,
   getAppsScriptSecret,
-} from './appsScriptClient.ts';
+} from './appsScriptClient.js';
 import {
   claimInitialAdminPassword,
   clearAdminSessionCookie,
@@ -17,8 +17,8 @@ import {
   setAdminSessionCookie,
   verifyAdminPassword,
   verifyCsrfAndOrigin,
-} from './auth.ts';
-import { DuplicateSubmissionGuard, SlidingWindowRateLimiter } from './rateLimit.ts';
+} from './auth.js';
+import { DuplicateSubmissionGuard, SlidingWindowRateLimiter } from './rateLimit.js';
 import {
   addDemoParticipant,
   deletePrize,
@@ -33,15 +33,15 @@ import {
   toggleExcludedId,
   updateSettings,
   upsertPrize,
-} from './rehearsalStore.ts';
+} from './rehearsalStore.js';
 import {
   getEligibleCandidates,
   normalizeParticipants,
   normalizePrizes,
   sanitizeField,
   validateRegistrationInput,
-} from '../src/utils/drawLogic.ts';
-import type { OperationMode, Participant, WinnerRecord } from '../src/types/luckyDraw.ts';
+} from '../src/utils/drawLogic.js';
+import type { OperationMode, Participant, WinnerRecord } from '../src/types/luckyDraw.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

@@ -8,7 +8,7 @@ import logoutHandler from '../api/admin/auth/logout.ts';
 import claimHandler from '../api/admin/auth/claim.ts';
 import indexHandler from '../api/index.ts';
 import { hashPasswordScrypt } from './auth.ts';
-import type { VercelRequestLike } from './vercelHandler.ts';
+import type { VercelRequestLike } from './vercelHandler.js';
 
 async function invokeOverHttp(
   handler: (req: VercelRequestLike, res: http.ServerResponse) => Promise<void>,
