@@ -16,6 +16,7 @@ import {
   type SlotReelPlan,
 } from '../utils/drawLogic';
 import { shuffleAudio } from '../utils/shuffleAudio';
+import { adminFetch } from '../utils/adminApi';
 import type { DrawExecutionResult } from '../App';
 import type {
   DrawGapSeconds,
@@ -927,43 +928,62 @@ export function DigitalNameShuffleArena({
     activeSlotIndex !== null ||
     redrawingSlotIndex !== null;
 
-  // Audience counters reuse the existing parent refresh callback; never draw from this timer.
+  // Poll only the read-only status endpoint. Never invoke the parent's full
+  // refresh from this timer: it sets loadingData and disables the draw lever.
   const refreshAllowed = mode === 'live' && authenticated && phase === 'READY' &&
     !startingDraw && !isArenaActive && !panelOpen && redrawConfirmSlotIndex === null &&
-    !winnerSlots.some(slot => slot.status !== 'EMPTY');
-  const refreshState = useRef({ allowed: refreshAllowed, loading: loadingData, refresh: onRefreshData });
-  refreshState.current = { allowed: refreshAllowed, loading: loadingData, refresh: onRefreshData };
-  const refreshInFlight = useRef(false);
+    !winnerSlots.some(slot => slot.status !== 'EMPTY') && !settings.registrationClosed;
+  const [counterSnapshot, setCounterSnapshot] = useState<{
+    total: number; eligible: number;
+  } | null>(null);
   const [counterRefreshError, setCounterRefreshError] = useState(false);
+  const counterRequestInFlight = useRef(false);
   useEffect(() => {
-    if (mode !== 'live' || !authenticated) return;
+    setCounterSnapshot(null);
+    setCounterRefreshError(false);
+  }, [mode, authenticated, metrics.totalParticipants, metrics.eligibleCount, phase, startingDraw]);
+
+  useEffect(() => {
+    if (!refreshAllowed) return;
     let disposed = false;
     let timer: number;
     const tick = async () => {
-      const current = refreshState.current;
-      if (!disposed && current.allowed && !current.loading && !refreshInFlight.current && !document.hidden) {
-        refreshInFlight.current = true;
+      if (!disposed && !document.hidden && !counterRequestInFlight.current) {
+        counterRequestInFlight.current = true;
         try {
-          await current.refresh();
-          if (!disposed) setCounterRefreshError(false);
+          const response = await adminFetch('/api/admin/draw/status?mode=live');
+          const data = await response.json();
+          const total = data.totalParticipants ?? data.validCount;
+          const eligible = data.availableCount ?? data.eligibleCount;
+          if (!response.ok || !data.success || typeof total !== 'number' ||
+              typeof eligible !== 'number' || !Number.isFinite(total) ||
+              !Number.isFinite(eligible) || total < 0 || eligible < 0) {
+            throw new Error('참가 현황 조회 실패');
+          }
+          if (!disposed) {
+            setCounterSnapshot({ total: Math.floor(total), eligible: Math.floor(eligible) });
+            setCounterRefreshError(false);
+          }
         } catch {
           if (!disposed) setCounterRefreshError(true);
         } finally {
-          refreshInFlight.current = false;
+          counterRequestInFlight.current = false;
         }
       }
       if (!disposed) timer = window.setTimeout(tick, 5000);
     };
     timer = window.setTimeout(tick, 5000);
     return () => { disposed = true; window.clearTimeout(timer); };
-  }, [mode, authenticated]);
+  }, [refreshAllowed]);
 
   const counterConnected = serverHealthy && !dataConnectionError && !counterRefreshError;
-  const registeredCount = metrics.totalParticipants;
-  const eligibleCount = metrics.eligibleCount;
+  const registeredCount = refreshAllowed && counterSnapshot ? counterSnapshot.total : metrics.totalParticipants;
+  const eligibleCount = refreshAllowed && counterSnapshot ? counterSnapshot.eligible : metrics.eligibleCount;
+  const counterNeedsSync = refreshAllowed && counterSnapshot !== null &&
+    (registeredCount !== metrics.totalParticipants || eligibleCount !== metrics.eligibleCount);
   const counterStatus = mode === 'simulation' ? '시뮬레이션' :
     !counterConnected ? '연결 확인 필요' : loadingData ? '갱신 중' :
-    !refreshAllowed ? '갱신 대기' : settings.registrationClosed ? '등록 마감' : 'LIVE · 자동 갱신';
+    settings.registrationClosed ? '등록 마감' : !refreshAllowed ? '갱신 대기' : 'LIVE · 자동 갱신';
 
   const firstConfirmedWinner = winnerSlots.find((s) => s.status === 'CONFIRMED' && s.winner)?.winner;
   const allConfirmed = areAllWinnerSlotsConfirmed(winnerSlots);
@@ -1471,6 +1491,23 @@ export function DigitalNameShuffleArena({
               onPullTrigger={() => void handleStartDraw()}
               onChargeFeedback={(ratio) => shuffleAudio.playLeverCharge(ratio)}
             />
+          )}
+
+          {mode === 'live' && phase === 'READY' && !startingDraw && (
+            <>
+              {!metrics.canStartDraw && metrics.disabledReason && (
+                <p className="text-center text-xs font-medium text-amber-200" role="status">
+                  {metrics.disabledReason}
+                </p>
+              )}
+              {(counterNeedsSync || (!metrics.canStartDraw && !loadingData)) && (
+                <button type="button" disabled={loadingData || !authenticated}
+                  onClick={() => void onRefreshData()}
+                  className="rounded-lg border border-[#8FD4FF]/40 bg-[#0A2345]/80 px-3 py-1.5 text-xs text-[#B7E5FF] disabled:opacity-50">
+                  {counterNeedsSync ? '참가자 변경 감지 · 추첨 명단 갱신' : '추첨 데이터 새로고침'}
+                </button>
+              )}
+            </>
           )}
 
           {drawError && (
