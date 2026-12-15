@@ -87,7 +87,7 @@ export default function App() {
 
   const [lotto, setLotto] = useState(() => /^\/lotto\/?$/.test(window.location.pathname));
   const [entryPrize, setEntryPrize] = useState('');
-  const [mode, setMode] = useState<OperationMode>('simulation');
+  const [mode, setMode] = useState<OperationMode>('live');
   const [showLiveConfirmModal, setShowLiveConfirmModal] = useState(false);
   const [capabilities, setCapabilities] = useState<SystemCapabilities>({
     appsScriptUrlConfigured: true,
@@ -122,7 +122,7 @@ export default function App() {
     totalParticipants: null,
     availableCount: null,
     activeWinners: null,
-    serverHealthy: true,
+    serverHealthy: false,
   });
 
   // Simulation Mode State (100% browser memory isolated — zero Apps Script / Sheets calls)
@@ -414,11 +414,14 @@ export default function App() {
     }
   }, [authState.authenticated]);
 
-  // Always initialize in 'simulation' mode on first load, refresh, and re-login
+  // Default to live mode after authenticated startup, refresh, and re-login.
   useEffect(() => {
     if (!authState.authenticated) return;
     let cancelled = false;
-    setMode('simulation');
+    setMode('live');
+    // Fail closed until the authenticated live snapshot has been loaded.
+    setLiveDrawCounts(prev => ({ ...prev, serverHealthy: false }));
+    void loadLiveData();
     void adminFetch('/api/admin/status')
       .then(async (statusRes) => {
         const capParsed = await readSafeJsonResponse<SystemCapabilities>(statusRes);
@@ -430,7 +433,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authState.authenticated]);
+  }, [authState.authenticated, loadLiveData]);
 
   const handleOpenAdminFromRegister = () => {
     if (authState.authenticated) {
@@ -470,7 +473,8 @@ export default function App() {
       setLiveConnectionError('');
       clearPersistedWinner();
       setShowLiveConfirmModal(false);
-      setMode('simulation');
+      setMode('live');
+      setLiveDrawCounts(prev => ({ ...prev, serverHealthy: false }));
       setAuthState((s) => ({ ...s, authenticated: false }));
       navigate('register');
     }
