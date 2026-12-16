@@ -12,6 +12,8 @@ import {
   computeSlotReelState,
   createEmptyWinnerSlots,
   formatSlotNumber,
+  getEligibleCandidates,
+  normalizeParticipants,
   hasConfirmedWinnerSlots,
   type SlotReelPlan,
 } from '../utils/drawLogic';
@@ -1122,9 +1124,11 @@ export function DigitalNameShuffleArena({
   } | null>(null);
   const [counterRefreshError, setCounterRefreshError] = useState(false);
   const counterRequestInFlight = useRef(false);
+  const counterFailureCount = useRef(0);
   useEffect(() => {
     setCounterSnapshot(null);
     setCounterRefreshError(false);
+    counterFailureCount.current = 0;
   }, [mode, authenticated, metrics.totalParticipants, metrics.eligibleCount, phase, startingDraw]);
 
   useEffect(() => {
@@ -1135,21 +1139,57 @@ export function DigitalNameShuffleArena({
       if (!disposed && !document.hidden && !counterRequestInFlight.current) {
         counterRequestInFlight.current = true;
         try {
-          const response = await adminFetch('/api/admin/draw/status?mode=live');
+          const response = await adminFetch('/api/admin/draw/status?mode=live', { cache: 'no-store' });
+          if (response.status === 401 || response.status === 403) {
+            if (!disposed) setCounterRefreshError(true);
+            throw new Error('관리자 인증 확인 필요');
+          }
+          if (!response.ok) throw new Error('참가 현황 조회 실패');
           const data = await response.json();
-          const total = data.totalParticipants ?? data.validCount;
-          const eligible = data.availableCount ?? data.eligibleCount;
-          if (!response.ok || !data.success || typeof total !== 'number' ||
-              typeof eligible !== 'number' || !Number.isFinite(total) ||
-              !Number.isFinite(eligible) || total < 0 || eligible < 0) {
-            throw new Error('참가 현황 조회 실패');
+          if (!data?.success) throw new Error('참가 현황 조회 실패');
+          const validCount = (value: unknown): value is number =>
+            typeof value === 'number' && Number.isFinite(value) && value >= 0;
+          let total = data.totalParticipants ?? data.validCount;
+          let eligible = data.availableCount ?? data.eligibleCount;
+
+          // Older drawStatus responses omit eligibleCount. Reuse the same
+          // participant/history eligibility rules as the main draw screen.
+          if (!validCount(total) || !validCount(eligible)) {
+            const [pRes, hRes] = await Promise.all([
+              adminFetch('/api/admin/participants?mode=live', { cache: 'no-store' }),
+              adminFetch('/api/admin/draw/history?mode=live', { cache: 'no-store' }),
+            ]);
+            if ([pRes, hRes].some(res => res.status === 401 || res.status === 403)) {
+              if (!disposed) setCounterRefreshError(true);
+              throw new Error('관리자 인증 확인 필요');
+            }
+            if (!pRes.ok || !hRes.ok) throw new Error('참가 명단 또는 당첨 이력 조회 실패');
+            const [pData, hData] = await Promise.all([pRes.json(), hRes.json()]);
+            if (!pData?.success || !Array.isArray(pData.participants) ||
+                !hData?.success || hData.sheetsConnected !== true || !Array.isArray(hData.winners)) {
+              throw new Error('참가 명단 또는 당첨 이력 응답 오류');
+            }
+            const freshParticipants = normalizeParticipants(pData.participants);
+            total = validCount(pData.validCount) ? pData.validCount : freshParticipants.length;
+            eligible = getEligibleCandidates(
+              freshParticipants, hData.winners as WinnerRecord[],
+              new Set<string>(), allowDupRef.current,
+            ).length;
+          }
+          if (!validCount(total) || !validCount(eligible) || eligible > total) {
+            throw new Error('참가 현황 데이터 오류');
           }
           if (!disposed) {
+            counterFailureCount.current = 0;
             setCounterSnapshot({ total: Math.floor(total), eligible: Math.floor(eligible) });
             setCounterRefreshError(false);
           }
-        } catch {
-          if (!disposed) setCounterRefreshError(true);
+        } catch (error) {
+          if (!disposed) {
+            counterFailureCount.current += 1;
+            if (counterFailureCount.current >= 3) setCounterRefreshError(true);
+            console.warn('[참가 현황 자동 갱신]', error instanceof Error ? error.message : '조회 실패');
+          }
         } finally {
           counterRequestInFlight.current = false;
         }
