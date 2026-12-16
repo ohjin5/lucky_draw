@@ -81,8 +81,9 @@ const FAST_STAGGER_MS = 250;
 const FAST_LOCK_MS = 240;
 // Only fifth prize uses the shorter presentation timing.
 const FIFTH_REEL_MS = 3500;
-const FIFTH_REVEAL_GAP_MS = 1500;
+const FIFTH_REVEAL_GAP_MS = 500;
 const FIFTH_DECEL_MS = 650;
+const FIFTH_FOLLOWUP_DECEL_MS = 350;
 const FIFTH_FOLLOWUP_REEL_MS = 1200;
 const FIFTH_STAGGER_MS = 50;
 const FIFTH_LOCK_MS = 120;
@@ -747,9 +748,10 @@ export function DigitalNameShuffleArena({
         const travel = elapsed < 180 ? speed * elapsed * elapsed / 360000 : speed * (elapsed - 90) / 1000;
         const position = (idx: number) => cycle + ((travel + idx * 7) % cycle);
         const winner = saved.get(next);
-        if (!finishing && winner && now >= earliest - FIFTH_DECEL_MS && preview) {
+        const decelMs = next === 0 ? FIFTH_DECEL_MS : FIFTH_FOLLOWUP_DECEL_MS;
+        if (!finishing && winner && now >= earliest - decelMs && preview) {
           const pos = position(next);
-          const target = Math.ceil(pos + speed * FIFTH_DECEL_MS / 2000);
+          const target = Math.ceil(pos + speed * decelMs / 2000);
           const participant: Participant = { id: winner.participantId, number: winner.participantNumber || 0,
             department: winner.department, name: winner.name, timestamp: winner.drawnAt };
           const strip = [...items]; strip[target] = participant;
@@ -758,7 +760,7 @@ export function DigitalNameShuffleArena({
         }
         for (let idx = next; idx < count; idx++) {
           if (idx === next && finishing) {
-            const t = Math.max(0, Math.min(1, (now - finishing.at) / FIFTH_DECEL_MS));
+            const t = Math.max(0, Math.min(1, (now - finishing.at) / decelMs));
             const pos = finishing.pos + (finishing.target - finishing.pos) * (1 - (1 - t) ** 2);
             reelRefs.current[idx]?.renderFrame(finishing.plan, { phase: 'DECELERATION', progress: t,
               position: pos, centerIndex: Math.round(pos), velocityItemsPerSec: 24 * (1 - t),
@@ -772,7 +774,7 @@ export function DigitalNameShuffleArena({
         }
         const tick = Math.floor(travel);
         if (tick !== lastTick) { lastTick = tick; shuffleAudio.playShuffleTick(0.75); }
-        if (winner && ((finishing && now >= finishing.at + FIFTH_DECEL_MS) || (!preview && now >= earliest))) {
+        if (winner && ((finishing && now >= finishing.at + decelMs) || (!preview && now >= earliest))) {
           const idx = next++;
           setWinnerSlots(prev => prev.map(slot => slot.slotIndex === idx
             ? { slotIndex: idx, status: 'CONFIRMED', winner } : slot));
