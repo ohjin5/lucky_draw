@@ -1062,28 +1062,39 @@ export function DigitalNameShuffleArena({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [redrawConfirmSlotIndex]);
 
-  // Presentation remote: next-slide keys trigger the same guarded draw as the lever.
+  const lastPresenterActionRef = useRef(-Infinity);
+  // Capture presenter input before child controls consume arrow keys.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-      if (panelOpen || document.querySelector('[role="dialog"]')) return;
-      const remoteNext = e.key === 'PageDown' || e.key === 'ArrowRight';
+      const remoteNext = ['PageDown', 'ArrowRight'].includes(e.key) ||
+        ['PageDown', 'ArrowRight'].includes(e.code) || e.keyCode === 34 || e.keyCode === 39;
       if (!remoteNext && e.key !== ' ' && e.key !== 'Enter') return;
+      if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (panelOpen || redrawConfirmSlotIndex !== null) return;
+      const dialogOpen = Array.from(document.querySelectorAll('[role="dialog"], dialog[open]')).some(el =>
+        el instanceof HTMLElement && el.getClientRects().length > 0 &&
+        !el.closest('[aria-hidden="true"], [hidden], [inert]') &&
+        getComputedStyle(el).visibility !== 'hidden');
+      if (dialogOpen) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       if (target?.isContentEditable || target?.closest('input, select, textarea, [role="textbox"]')) return;
-      // A presenter key works even if the previous click left a button focused.
-      // Space/Enter retain native button and link behavior.
-      if (!remoteNext && target?.closest('button, a')) return;
-      if (remoteNext) e.preventDefault();
-      if (phase === 'READY' && metrics.canStartDraw && !startingDraw &&
-          activeSlotIndex === null && redrawingSlotIndex === null && !animRef.current.running) {
+      if (!remoteNext && (e.defaultPrevented || target?.closest('button, a'))) return;
+      if (remoteNext) { e.preventDefault(); e.stopPropagation(); }
+      if (startingDraw || activeSlotIndex !== null || redrawingSlotIndex !== null || animRef.current.running) return;
+      const now = performance.now();
+      if (now - lastPresenterActionRef.current < 500) return;
+      if (phase === 'WINNER' && remoteNext) {
+        lastPresenterActionRef.current = now;
+        resetToReady(true);
+      } else if (phase === 'READY' && metrics.canStartDraw) {
+        lastPresenterActionRef.current = now;
         e.preventDefault();
         void handleStartDraw();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStartDraw, metrics.canStartDraw, panelOpen, phase, startingDraw, activeSlotIndex, redrawingSlotIndex]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleStartDraw, resetToReady, metrics.canStartDraw, panelOpen, redrawConfirmSlotIndex, phase, startingDraw, activeSlotIndex, redrawingSlotIndex]);
 
   const handleToggleRegClosed = async () => {
     if (togglingRegClosed) return;
